@@ -19,10 +19,9 @@ describe('parseStatsQuery', () => {
   const today = () => '2026-10-08';
   const q = (search: string) => parseStatsQuery(new URL(`http://x/api/stats${search}`), 'UTC', today);
 
-  it('padrões: hoje, fuso do servidor, fonte automática', () => {
+  it('padrões: hoje, fuso do servidor', () => {
     expect(q('')).toEqual({ ok: true, day: '2026-10-08', tz: 'UTC' });
-    expect(q('?day=2026-10-01&tz=America/Sao_Paulo&source=real')).toEqual({ ok: true, day: '2026-10-01', tz: 'America/Sao_Paulo', source: 'real' });
-    expect(q('?source=demo')).toMatchObject({ ok: true, source: 'demo' });
+    expect(q('?day=2026-10-01&tz=America/Sao_Paulo')).toEqual({ ok: true, day: '2026-10-01', tz: 'America/Sao_Paulo' });
     // O fuso volta no nome canônico (variações de caixa não viram fusos diferentes).
     expect(q('?tz=america/sao_PAULO')).toMatchObject({ ok: true, tz: 'America/Sao_Paulo' });
   });
@@ -34,10 +33,9 @@ describe('parseStatsQuery', () => {
     expect(q('?day=2026-10-01&day=2026-10-02')).toMatchObject({ ok: false, status: 400, error: expect.stringContaining('repetido') });
   });
 
-  it('fuso e fonte inválidos (400); fora da retenção (404)', () => {
+  it('fuso inválido (400); fora da retenção (404)', () => {
     expect(q('?tz=Marte/Olimpo')).toMatchObject({ ok: false, status: 400 });
     expect(q('?tz=')).toMatchObject({ ok: false, status: 400 });
-    expect(q('?source=tudo')).toMatchObject({ ok: false, status: 400 });
     expect(q('?day=2026-09-07')).toMatchObject({ ok: false, status: 404 });
     expect(q('?day=2026-09-08')).toMatchObject({ ok: true });
   });
@@ -90,8 +88,6 @@ describe('GET /api/stats', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = (await res.json()) as DayStatsResponse;
-    expect(body.source).toBe('real');
-    expect(body.demoAvailable).toBe(false);
     expect(body.stats.day).toBe(body.today);
     expect(body.stats.totals.ms.working).toBeGreaterThan(0);
     expect(body.stats.rooms[0]).toMatchObject({ id: '/p/loja', name: 'loja', sessions: 1 });
@@ -108,22 +104,9 @@ describe('GET /api/stats', () => {
     const r404 = await fetch(`${base}/api/stats?day=${yesterday}&tz=UTC`);
     expect(r404.status).toBe(404);
     expect(await r404.json()).toEqual({ error: 'sem estatísticas para este dia' });
-    expect((await fetch(`${base}/api/stats?source=demo`)).status).toBe(404);
     expect((await fetch(`${base}/api/stats/outra`)).status).toBe(404);
     const post = await fetch(`${base}/api/stats`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     expect(post.status).toBe(405);
     expect(post.headers.get('allow')).toBe('GET');
-  });
-
-  it('com o demo ligado, o padrão é o balde do demo (e dá para pedir o real)', async () => {
-    office.setDemo(true);
-    stats.sample();
-    const demo = (await (await fetch(`${base}/api/stats?tz=UTC`)).json()) as DayStatsResponse;
-    expect(demo.source).toBe('demo');
-    expect(demo.demoAvailable).toBe(true);
-    expect(demo.stats.rooms.every((r) => r.id !== '/p/loja')).toBe(true);
-    const real = (await (await fetch(`${base}/api/stats?tz=UTC&source=real`)).json()) as DayStatsResponse;
-    expect(real.source).toBe('real');
-    expect(real.stats.accounts.every((a) => !a.id.startsWith('demo:'))).toBe(true);
   });
 });

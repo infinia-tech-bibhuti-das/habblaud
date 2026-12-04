@@ -641,7 +641,7 @@ class AgentView {
     setAttr(this.followBtn, 'aria-pressed', String(following));
     this.followBtn.classList.toggle('is-on', following);
     this.renderTerminalButton(!!live);
-    setHidden(this.offBtn, !(live && a.provider === 'opencode' && a.kind === 'main' && access().opencodeSpawn && !this.ctx.store.mock && !this.ctx.store.replaying));
+    setHidden(this.offBtn, !(live && a.provider === 'opencode' && a.kind === 'main' && access().opencodeSpawn && !this.ctx.store.replaying));
 
     // Alerta.
     const waiting = a.status === 'waiting' && !!live;
@@ -659,7 +659,7 @@ class AgentView {
     // Sem o pedido no escritório: dá para responder por aqui com o plugin (só com a trava local, como o cartão). O Codex
     // não responde perguntas pelo escritório.
     const answerable =
-      !codex && !!asking?.questions?.length && !this.perm.visible && !this.ctx.store.mock && !!this.ctx.store.snapshot?.meta.terminal && access().permissions;
+      !codex && !!asking?.questions?.length && !this.perm.visible && !!this.ctx.store.snapshot?.meta.terminal && access().permissions;
     setHidden(this.alertAnswerHint, !answerable);
 
     // Esperando o shell.
@@ -982,7 +982,7 @@ class RoomView {
   private newSession(): void {
     const r = this.last;
     if (!r) return;
-    // Só conta do Claude Code (nem Codex nem demo); sem nenhuma na sala, o servidor usa a padrão.
+    // Só conta do Claude Code (nem Codex); sem nenhuma na sala, o servidor usa a padrão.
     const account = (this.ctx.store.snapshot?.agents ?? []).find((a) => a.roomId === r.id && ptyControllable(a))?.account;
     setHidden(this.newMsg, true);
     this.pty.newSession(r.path, account).catch((err: Error) => {
@@ -1016,7 +1016,7 @@ class RoomView {
     setHidden(this.gone, !!live);
     setHidden(this.renameBtn, !live || !canRenameRoom(this.ctx, r.id));
     setHidden(this.newBtn, !this.pty.enabled);
-    setHidden(this.onboardBtn, !((access().spawn || access().opencodeSpawn) && this.last?.path && !this.ctx.store.mock && !this.ctx.store.replaying));
+    setHidden(this.onboardBtn, !((access().spawn || access().opencodeSpawn) && this.last?.path && !this.ctx.store.replaying));
 
     const snap = this.ctx.store.snapshot;
     const agents = (snap?.agents ?? []).filter((a) => a.roomId === r.id);

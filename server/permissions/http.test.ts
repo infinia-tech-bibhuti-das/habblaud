@@ -165,43 +165,6 @@ describe('rotas', () => {
     });
   });
 
-  it('demo: a pergunta fictícia responde pela mesma rota (e aprovar não serve)', async () => {
-    srv = await servePermissions({ demo: true });
-    const sim = (srv.office as unknown as { demo: { forcePermission(now: number, kind?: string): string | undefined } }).demo;
-    const agentId = sim.forcePermission(Date.now(), 'question');
-    srv.office.tick();
-    const p = ((await request(srv.base, '/api/snapshot')).json as OfficeSnapshot).agents.find((a) => a.id === agentId)!.permission!;
-    expect(p.tool).toBe('AskUserQuestion');
-    const decide = (body: unknown) => request(srv!.base, `/api/permissions/${encodeURIComponent(p.id)}/decision`, { method: 'POST', body });
-    expect((await decide({ behavior: 'allow' })).status).toBe(400);
-    expect((await decide({ behavior: 'answer', answers: [{ question: 0, options: [0] }] })).status).toBe(400);
-    const [single, multi] = p.questions!;
-    expect((await decide({ behavior: 'answer', answers: [{ question: single!.index, options: [0] }, { question: multi!.index, options: [0, 1] }] })).status).toBe(200);
-    const after = ((await request(srv.base, '/api/snapshot')).json as OfficeSnapshot).agents.find((a) => a.id === agentId)!;
-    expect(after.permission).toBeUndefined();
-    expect(after.status).toBe('working');
-    expect(after.recent.at(-1)).toMatchObject({ icon: '💬', text: 'Respondido no Habblaud' });
-  });
-
-  it('demo: o pedido fictício responde pela mesma rota', async () => {
-    srv = await servePermissions({ demo: true });
-    // Algum agente do demo pede permissão agora.
-    const sim = (srv.office as unknown as { demo: { forcePermission(now: number, kind?: string): string | undefined } }).demo;
-    const agentId = sim.forcePermission(Date.now(), 'permission');
-    srv.office.tick();
-    const snap = (await request(srv.base, '/api/snapshot')).json as OfficeSnapshot;
-    const agent = snap.agents.find((a) => a.id === agentId)!;
-    expect(agent.status).toBe('waiting');
-    const p = agent.permission!;
-    expect(p.id.startsWith('demo:')).toBe(true);
-    expect(p.input).toBeTruthy();
-    expect((await request(srv.base, `/api/permissions/${encodeURIComponent(p.id)}`)).json).toMatchObject({ id: p.id });
-    expect((await request(srv.base, `/api/permissions/${encodeURIComponent(p.id)}/decision`, { method: 'POST', body: { behavior: 'allow' } })).status).toBe(200);
-    const after = ((await request(srv.base, '/api/snapshot')).json as OfficeSnapshot).agents.find((a) => a.id === agentId)!;
-    expect(after.permission).toBeUndefined();
-    expect(after.status).toBe('working');
-  });
-
   it('waitMs: ?timeout= em segundos, limitado a 25 s', () => {
     expect(waitMs(new URL('http://x/?timeout=5'))).toBe(5_000);
     expect(waitMs(new URL('http://x/?timeout=999'))).toBe(25_000);

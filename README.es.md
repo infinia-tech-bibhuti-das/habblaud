@@ -794,7 +794,7 @@ del celular); la cuenta queda solo aquí, en `~/.habblaud/world.json` (permiso 6
 (con un código aleatorio que cambia cada día) y, de cada agente, si es principal o subagente, la herramienta, el
 estado, la apariencia, un nombre sorteado y la franja de tareas terminadas en el día. Rutas, nombres de proyectos,
 títulos, comandos, mensajes, código, costo, modelo, rama y tu cuenta de Claude nunca salen. La lista completa, campo a
-campo (en portugués): [docs/world/privacidade.md](docs/world/privacidade.md). **Ver lo que se envió**, en la tarjeta Tu
+campo (en inglés): [docs/world/privacidade.md](docs/world/privacidade.md). **Ver lo que se envió**, en la tarjeta Tu
 edificio, muestra el JSON exacto del último envío, con el tamaño en bytes y la respuesta del mundo.
 
 **Cuenta y lista de espera.** Registro con correo, **nombre de jugador** (3 a 20 caracteres, único en el mundo: queda
@@ -980,7 +980,7 @@ los pasa al contenedor.
   No envía nada sobre tus sesiones; GitHub ve solo tu IP y la versión en uso, que va en el `User-Agent`.
   `HABBLAUD_UPDATE_CHECK=0` desactiva la consulta.
   [Habblaud World](#habblaud-world) (activado por defecto) solo envía algo al servidor del mundo después de que crees la
-  cuenta y entres, y solo lo que está en [lo que sale](docs/world/privacidade.md) (en portugués); `HABBLAUD_WORLD=0` lo
+  cuenta y entres, y solo lo que está en [lo que sale](docs/world/privacidade.md) (en inglés); `HABBLAUD_WORLD=0` lo
   desactiva todo.
   El [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes) también, y solo existe después de `npm run remote:setup`.
 - **Sin credenciales:** Habblaud no lee contraseñas ni tokens de acceso. Del `.claude.json` de cada cuenta aprovecha

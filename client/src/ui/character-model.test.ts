@@ -5,16 +5,15 @@ import { canEditCharacter, changedParts, EDITOR_GROUPS, rowVisible, styleLabel }
 import { CharacterEditor } from './character-editor';
 import type { UiContext } from './context';
 
-const OPEN = { live: true, terminal: true, local: true, replaying: false, mock: false };
+const OPEN = { live: true, terminal: true, local: true, replaying: false };
 const MAIN = { id: '.claude:1', kind: 'main', status: 'working' } as const;
 
 describe('canEditCharacter', () => {
-  it('só o principal real, ao vivo, com acesso local (fora do timelapse e do mock)', () => {
+  it('só o principal real, ao vivo, com acesso local (fora do timelapse)', () => {
     expect(canEditCharacter(MAIN, OPEN)).toBe(true);
     expect(canEditCharacter({ ...MAIN, id: 's:sub', kind: 'sub' }, OPEN)).toBe(false);
-    expect(canEditCharacter({ ...MAIN, id: 'demo:x-1' }, OPEN)).toBe(false);
     for (const k of ['live', 'terminal', 'local'] as const) expect(canEditCharacter(MAIN, { ...OPEN, [k]: false })).toBe(false);
-    for (const k of ['replaying', 'mock'] as const) expect(canEditCharacter(MAIN, { ...OPEN, [k]: true })).toBe(false);
+    expect(canEditCharacter(MAIN, { ...OPEN, replaying: true })).toBe(false);
   });
 
   it('quem está saindo (offline, nos 20 s de graça) não ganha o lápis; os outros status, sim', () => {

@@ -1,24 +1,15 @@
 // "Meu dia": janela com para onde foi o dia — o tempo dos agentes por status, com destaque para o tempo
 // esperando você (o gargalo humano), por projeto, por hora e por conta, as maiores esperas, tokens e custo.
-// Dados de GET /api/stats (no ?mock=1, do mesmo acumulador de shared/daystats.ts rodando no navegador sobre o
-// simulador). Gráficos em DOM puro: barras finas empilhadas, dica no hover e no foco, tabela equivalente em cada
-// cartão e legenda que liga e desliga cada status. Aberto no dia de hoje, atualiza a cada 30 s.
+// Dados de GET /api/stats. Gráficos em DOM puro: barras finas empilhadas, dica no hover e no foco, tabela
+// equivalente em cada cartão e legenda que liga e desliga cada status. Aberto no dia de hoje, atualiza a cada 30 s.
 // O modelo (destaques, escalas, rótulos) é puro e testado em ui/daystats-model.test.ts.
 import {
-  dayKeyOf,
-  daysFromHours,
-  queryDay,
-  StatsBook,
-  StatsTracker,
   systemTimeZone,
   TIMED_STATUSES,
   type DayStatsResponse,
   type StatsDaysResponse,
-  type StatsSource,
   type TimedStatus,
 } from '../../../shared/daystats';
-import { seedDemoHistory } from '../../../shared/demo/daystats';
-import type { OfficeStore } from '../net/store';
 import type { UiComponent, UiContext } from './context';
 import { h, iconButton, setAttr, setHidden, setStyleVar, setText } from './dom';
 import {
@@ -52,10 +43,10 @@ const NOTE =
   tr('“Esperando você” é o tempo de mão levantada no escritório (permissão, pergunta ou escolha). ') +
   tr('O Habblaud só conta o que acontece enquanto ele está rodando.');
 
-/** De onde vêm os números: o servidor ou, no ?mock=1, o acumulador local. */
+/** De onde vêm os números: o servidor. */
 interface DaySource {
   days(tz: string): Promise<StatsDaysResponse>;
-  day(day: string, tz: string, source?: StatsSource): Promise<DayStatsResponse>;
+  day(day: string, tz: string): Promise<DayStatsResponse>;
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -67,45 +58,8 @@ async function getJson<T>(url: string): Promise<T> {
 
 const httpSource: DaySource = {
   days: (tz) => getJson<StatsDaysResponse>(daysUrl(tz)),
-  day: (day, tz, source) => getJson<DayStatsResponse>(statsUrl(day, tz, source)),
+  day: (day, tz) => getJson<DayStatsResponse>(statsUrl(day, tz)),
 };
-
-/**
- * ?mock=1: o mesmo rastreador do servidor sobre os snapshots do simulador, com o histórico fictício do demo.
- * Começa a contar quando a página abre (não quando o painel abre).
- */
-class LocalSource implements DaySource {
-  private readonly tz = systemTimeZone();
-  private readonly book = new StatsBook((t) => dayKeyOf(t, this.tz));
-  private readonly tracker = new StatsTracker(this.book, { startedAt: Date.now() });
-  private seeded = false;
-  private last = 0;
-
-  constructor(store: OfficeStore) {
-    store.on('snapshot', (snap) => {
-      const now = Date.now();
-      if (now - this.last < 1_000) return;
-      this.last = now;
-      if (!this.seeded) {
-        seedDemoHistory(this.book, snap, now, this.tz);
-        this.seeded = true;
-      }
-      this.tracker.observe(snap, now);
-    });
-  }
-
-  async days(tz: string): Promise<StatsDaysResponse> {
-    const today = dayKeyOf(Date.now(), tz);
-    const days = new Set([today]);
-    for (const d of this.book.list()) for (const k of daysFromHours(d.hoursWithData(), tz)) days.add(k);
-    return { tz, today, days: [...days].sort().reverse(), demoAvailable: false };
-  }
-
-  async day(day: string, tz: string): Promise<DayStatsResponse> {
-    const now = Date.now();
-    return { source: 'demo', demoAvailable: false, today: dayKeyOf(now, tz), serverTime: now, stats: queryDay(this.book.list(), day, tz, now) };
-  }
-}
 
 interface TipRow {
   status?: TimedStatus;
@@ -122,22 +76,15 @@ export class DayPanel implements UiComponent {
   private days: StatsDaysResponse | null = null;
   private data: DayStatsResponse | null = null;
   private day: string | null = null;
-  /** Fonte escolhida pelo usuário (sem escolha: o servidor decide; com o demo ligado, o demo). */
-  private sourcePref: StatsSource | undefined;
   private visible = new Set<TimedStatus>(ALL_VISIBLE);
   private tables = new Set<TableKey>();
   private loading = false;
   private error: string | null = null;
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private demoSeen: boolean | undefined;
   private opener: HTMLElement | null = null;
 
   private select: HTMLSelectElement;
-  private seg: HTMLElement;
-  private segDemo: HTMLButtonElement;
-  private segReal: HTMLButtonElement;
-  private badge: HTMLElement;
   private status: HTMLElement;
   private statusText: HTMLElement;
   private retry: HTMLButtonElement;
@@ -149,13 +96,9 @@ export class DayPanel implements UiComponent {
     private ctx: UiContext,
     private button: HTMLElement,
   ) {
-    this.source = ctx.store.mock ? new LocalSource(ctx.store) : httpSource;
+    this.source = httpSource;
 
     this.select = h('select', { class: 'ui-day__select', attrs: { 'aria-label': tr('Dia') }, on: { change: () => this.pickDay(this.select.value) } });
-    this.segDemo = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Demonstração'), on: { click: () => this.pickSource('demo') } });
-    this.segReal = h('button', { class: 'ui-seg__opt', type: 'button', role: 'radio', text: tr('Dados reais'), on: { click: () => this.pickSource('real') } });
-    this.seg = h('div', { class: 'ui-seg ui-day__source', role: 'radiogroup', hidden: true, attrs: { 'aria-label': tr('Dados exibidos') } }, this.segDemo, this.segReal);
-    this.badge = h('span', { class: 'ui-day__badge', text: tr('demonstração'), title: tr('Números fictícios do modo demonstração'), hidden: true });
     const close = iconButton(ICONS.close, tr('Fechar (Esc)'), () => this.close(), 'ui-icon-btn--sm');
 
     this.statusText = h('span', {});
@@ -171,8 +114,8 @@ export class DayPanel implements UiComponent {
       h(
         'div',
         { class: 'ui-dialog__head ui-day__head' },
-        h('div', { class: 'ui-day__title' }, h('h2', { text: tr('Meu dia'), attrs: { id: 'ui-day-title' } }), this.badge),
-        h('div', { class: 'ui-day__controls' }, this.select, this.seg),
+        h('div', { class: 'ui-day__title' }, h('h2', { text: tr('Meu dia'), attrs: { id: 'ui-day-title' } })),
+        h('div', { class: 'ui-day__controls' }, this.select),
         close,
       ),
       h('div', { class: 'ui-day__body' }, this.status, this.content, h('p', { class: 'ui-day__note', text: NOTE })),
@@ -210,14 +153,7 @@ export class DayPanel implements UiComponent {
     else this.open();
   }
 
-  /** O demo foi ligado ou desligado com a janela aberta: recarrega (a fonte padrão muda). */
-  render(): void {
-    const demo = this.ctx.store.snapshot?.meta.demo;
-    if (demo === this.demoSeen) return;
-    const changed = this.demoSeen !== undefined;
-    this.demoSeen = demo;
-    if (changed && this.el.open && !this.ctx.store.mock) void this.load(true);
-  }
+  render(): void {}
 
   private onClosed(): void {
     this.seq++;
@@ -230,16 +166,6 @@ export class DayPanel implements UiComponent {
 
   private pickDay(day: string): void {
     this.day = day;
-    // Trocar de dia não troca de fonte: quem olha o demo continua no demo.
-    this.sourcePref ??= this.data?.source;
-    void this.load(false);
-  }
-
-  private pickSource(src: StatsSource): void {
-    if (this.data?.source === src) return;
-    this.sourcePref = src;
-    const list = src === 'demo' ? this.days?.demoDays : this.days?.days;
-    if (this.day && list && !list.includes(this.day)) this.day = null;
     void this.load(false);
   }
 
@@ -255,11 +181,9 @@ export class DayPanel implements UiComponent {
         const days = await this.source.days(this.tz);
         if (seq !== this.seq) return;
         this.days = days;
-        // O demo desligou: volta para o padrão.
-        if (this.sourcePref === 'demo' && !days.demoAvailable) this.sourcePref = undefined;
       }
       const day = this.day ?? this.days.today;
-      const res = await this.source.day(day, this.tz, this.sourcePref);
+      const res = await this.source.day(day, this.tz);
       if (seq !== this.seq) return;
       this.data = res;
       this.day = res.stats.day;
@@ -315,12 +239,7 @@ export class DayPanel implements UiComponent {
   }
 
   private renderControls(res: DayStatsResponse): void {
-    const demo = res.source === 'demo';
-    setHidden(this.badge, !demo);
-    setHidden(this.seg, !res.demoAvailable);
-    setAttr(this.segDemo, 'aria-checked', String(demo));
-    setAttr(this.segReal, 'aria-checked', String(!demo));
-    const list = (demo ? this.days?.demoDays : this.days?.days) ?? [res.today];
+    const list = this.days?.days ?? [res.today];
     const days = list.includes(res.stats.day) ? list : [res.stats.day, ...list];
     this.select.replaceChildren(...days.map((d) => h('option', { text: dayLabel(d, res.today), attrs: { value: d, selected: d === res.stats.day } })));
     this.select.value = res.stats.day;

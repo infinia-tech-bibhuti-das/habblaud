@@ -2,6 +2,7 @@
 // celular, mas as rotas da cena não); no modo demonstração, sem as travas. E a volta ao escritório quando a interface
 // escolhe um agente ou sala com a cidade aberta (aviso, Responder).
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setAccess } from '../../net/access';
 import type { WorldMeta, WorldSource } from '../../net/world';
 import type { Selection } from '../../world/api';
 import type { UiContext } from '../context';
@@ -9,8 +10,8 @@ import { citySceneAvailable, SceneSwitch, type CitySceneHost } from './scene-swi
 import type { WorldGate } from './world-model';
 
 const meta = (scene?: { available: boolean }): WorldMeta => ({ enabled: true, configured: true, state: 'approved', ...(scene ? { scene } : {}) });
-const src = (m: WorldMeta | undefined, fake = false): WorldSource => ({ client: null, fake, meta: () => m });
-const LOCAL: WorldGate = { remote: false, local: true, terminal: true, fake: false };
+const src = (m: WorldMeta | undefined): WorldSource => ({ client: null, meta: () => m });
+const LOCAL: WorldGate = { remote: false, local: true, terminal: true };
 
 describe('citySceneAvailable', () => {
   it('com a cena disponível e a página do próprio computador', () => {
@@ -20,12 +21,11 @@ describe('citySceneAvailable', () => {
     expect(citySceneAvailable(src(undefined), LOCAL)).toBe(false);
   });
 
-  it('nunca pelo celular nem sem a trava do terminal; no modo demonstração, sem as travas', () => {
+  it('nunca pelo celular nem sem a trava do terminal', () => {
     const on = meta({ available: true });
     expect(citySceneAvailable(src(on), { ...LOCAL, remote: true })).toBe(false);
     expect(citySceneAvailable(src(on), { ...LOCAL, local: false })).toBe(false);
     expect(citySceneAvailable(src(on), { ...LOCAL, terminal: false })).toBe(false);
-    expect(citySceneAvailable(src(on, true), { remote: false, local: false, terminal: false, fake: true })).toBe(true);
   });
 });
 
@@ -43,11 +43,15 @@ class ElementStub {
 }
 
 describe('SceneSwitch.leaveFor', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAccess(null);
+  });
 
   /** A cena (host falso) e a interface como em ui/index.ts: `ctx.select` passa pela guarda antes de selecionar. */
   function setup() {
     vi.stubGlobal('document', { createElement: () => new ElementStub() });
+    setAccess({ remote: false, local: true, permissions: true, messages: true, terminal: true, spawn: false });
     const host = {
       open: false as boolean,
       show: vi.fn(async () => void (host.open = true)),
@@ -61,7 +65,7 @@ describe('SceneSwitch.leaveFor', () => {
     const inCityAtSelect: boolean[] = [];
     let sw!: SceneSwitch;
     const ctx = {
-      store: { replaying: false, liveSnapshot: undefined },
+      store: { replaying: false, liveSnapshot: { meta: { terminal: true } } },
       isTimelapseOpen: () => false,
       announce: vi.fn(),
       selection: () => selection,
@@ -73,7 +77,7 @@ describe('SceneSwitch.leaveFor', () => {
       },
     } as unknown as UiContext;
     const onChange = vi.fn();
-    sw = new SceneSwitch(ctx, src(meta({ available: true }), true), host, onChange);
+    sw = new SceneSwitch(ctx, src(meta({ available: true })), host, onChange);
     return { host, ctx, sw, onChange, selected, inCityAtSelect, setSelection: (s: Selection) => (selection = s) };
   }
 

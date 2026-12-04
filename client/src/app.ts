@@ -20,28 +20,24 @@ export function start(): void {
     tr('Escritório virtual em pixel art que mostra, em tempo real, o que seus agentes do Claude Code estão fazendo.'),
   );
 
-  const params = new URLSearchParams(location.search);
-  const store = new OfficeStore({ mock: params.has('mock') });
+  const store = new OfficeStore();
   const worldCanvas = document.getElementById('world') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
   const world = createWorld(worldCanvas, store);
-  const city = cityHost({ world, worldCanvas, uiRoot, mock: store.mock, params, version: () => store.liveSnapshot?.meta.version ?? '' });
+  const city = cityHost({ world, worldCanvas, uiRoot, version: () => store.liveSnapshot?.meta.version ?? '' });
   createUI(uiRoot, store, world, city);
   // O que esta página pode fazer (porta local ou remota com login) chega antes do primeiro snapshot (ou desiste em
   // poucos segundos e fica a regra de antes).
-  if (store.mock) store.connect();
-  else {
-    void loadAccess().finally(() => store.connect());
-    // Reconexão (servidor reiniciado, celular de volta do bloqueio): o acesso pode ter mudado, e o login pode ter
-    // vencido (loadAccess leva à tela de entrada).
-    let opened = false;
-    store.on('connection', (state) => {
-      if (state === 'open') {
-        if (opened) void loadAccess();
-        opened = true;
-      } else if (state === 'closed' && opened) void loadAccess();
-    });
-  }
+  void loadAccess().finally(() => store.connect());
+  // Reconexão (servidor reiniciado, celular de volta do bloqueio): o acesso pode ter mudado, e o login pode ter
+  // vencido (loadAccess leva à tela de entrada).
+  let opened = false;
+  store.on('connection', (state) => {
+    if (state === 'open') {
+      if (opened) void loadAccess();
+      opened = true;
+    } else if (state === 'closed' && opened) void loadAccess();
+  });
 
   // Facilita a depuração pelo console do navegador.
   Object.assign(window, { habblaud: { store, world, city } });
@@ -52,7 +48,7 @@ export function start(): void {
  * primeira vez que abre (quem não usa o World não baixa a cidade). Com a cidade na tela, o escritório para de
  * desenhar e o teclado é da cidade; Esc ou o botão Escritório voltam.
  */
-function cityHost(o: { world: WorldApi; worldCanvas: HTMLCanvasElement; uiRoot: HTMLElement; mock: boolean; params: URLSearchParams; version: () => string }): CitySceneHost & { scene(): CityScene | null } {
+function cityHost(o: { world: WorldApi; worldCanvas: HTMLCanvasElement; uiRoot: HTMLElement; version: () => string }): CitySceneHost & { scene(): CityScene | null } {
   let scene: CityScene | null = null;
   let loading: Promise<CityScene> | null = null;
   let open = false;
@@ -62,16 +58,11 @@ function cityHost(o: { world: WorldApi; worldCanvas: HTMLCanvasElement; uiRoot: 
   o.worldCanvas.after(canvas);
   const load = (): Promise<CityScene> =>
     (loading ??= Promise.all([import('./world/city'), import('./net/world-stream')]).then(([m, ws]) => {
-      // Modo demonstração: a cidade de mentira (`?perf=N` enche N lotes, para medir). Ao vivo: o stream do servidor
-      // local (GET /api/world/stream e POST /api/world/cmd).
-      const perf = Number(o.params.get('perf'));
-      const buildings = o.mock && Number.isFinite(perf) && perf > 0 ? { buildings: perf } : {};
-      // a cidade falsa lembra onde eu estava entre um stream e o seguinte desta página (como o servidor, por conta)
-      const memory = {};
+      // O stream do servidor local (GET /api/world/stream e POST /api/world/cmd).
       scene = m.createCityScene({
         canvas,
         uiRoot: o.uiRoot,
-        openStream: () => ws.createWorldStream({ mock: o.mock, ...buildings, memory }),
+        openStream: () => ws.createWorldStream(),
         options: () => o.world.getOptions(),
         topInset: () => o.uiRoot.querySelector('.ui-topbar')?.getBoundingClientRect().bottom ?? 64,
         version: () => o.version(),

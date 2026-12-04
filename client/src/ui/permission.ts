@@ -481,9 +481,9 @@ export class PermissionCard {
     this.ctx.invalidate();
   }
 
-  /** Esta página pode responder (porta local, ou remota com permissions liberado; ou o modo mock). */
+  /** Esta página pode responder (porta local, ou remota com permissions liberado). */
   private isLocal(): boolean {
-    return this.ctx.store.mock || access().permissions;
+    return access().permissions;
   }
 
   /** Sem como responder agora: enviando, já respondido ou página aberta de fora do computador. */

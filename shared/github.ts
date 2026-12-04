@@ -1,13 +1,13 @@
 // GitHub no escritório: PR aberto ou mergeado, push, CI e release viram avisos e efeitos na sala do
 // projeto (festa ou alarme). Código puro, usado pelo servidor (eventos detectados nos transcripts, ver
-// server/sources/github.ts) e pelo simulador de demonstração.
+// server/sources/github.ts).
 import { maskSecrets, truncate, type MarkedDescription } from './activity';
 import type { NoticeLevel, RoomEffect } from './types';
 import { tr } from './i18n';
 
 export type GitHubEventKind = 'pr_opened' | 'pr_merged' | 'push' | 'ci_failed' | 'ci_passed' | 'release';
 
-/** Um evento do GitHub visto num transcript (ou inventado pelo demo). */
+/** Um evento do GitHub visto num transcript. */
 export interface GitHubEvent {
   kind: GitHubEventKind;
   /** Número do PR (aberto, mergeado ou cujas checagens rodaram). */

@@ -91,7 +91,6 @@ export class TimelapsePlayer implements UiComponent {
   private t = 0;
   private playing = false;
   private speed: Speed = DEFAULT_SPEED;
-  private includeDemo = true;
   private raf = 0;
   private lastReal = 0;
   private lastPush = 0;
@@ -110,7 +109,6 @@ export class TimelapsePlayer implements UiComponent {
   private spanEl: HTMLElement;
   private daySel: HTMLSelectElement;
   private speedBtns = new Map<Speed, HTMLButtonElement>();
-  private demoBtn: HTMLButtonElement;
   private msgEl: HTMLElement;
   private track: HTMLElement;
   private chart: HTMLCanvasElement;
@@ -147,15 +145,6 @@ export class TimelapsePlayer implements UiComponent {
       this.speedBtns.set(s, b);
       speedGroup.append(b);
     }
-    this.demoBtn = h(
-      'button',
-      { class: 'ui-btn ui-btn--sm ui-lapse__demo', type: 'button', text: tr('Demonstração'), title: tr('Mostrar também os agentes do modo demonstração gravados neste dia'), hidden: true },
-    );
-    this.demoBtn.addEventListener('click', () => {
-      this.includeDemo = !this.includeDemo;
-      if (this.active) this.seek(this.t);
-      this.ctx.invalidate();
-    });
     const liveBtn = h('button', { class: 'ui-btn ui-btn--sm ui-lapse__live', type: 'button', title: tr('Sair do timelapse e voltar ao escritório ao vivo (L)') }, h('span', { class: 'ui-lapse__live-dot', attrs: { 'aria-hidden': 'true' } }), tr('Voltar ao vivo'));
     liveBtn.addEventListener('click', () => this.close());
 
@@ -185,7 +174,6 @@ export class TimelapsePlayer implements UiComponent {
         this.daySel,
         h('span', { class: 'ui-lapse__grow' }),
         speedGroup,
-        this.demoBtn,
         liveBtn,
       ),
       this.msgEl,
@@ -322,9 +310,6 @@ export class TimelapsePlayer implements UiComponent {
     setAttr(this.playBtn, 'aria-label', playLabel);
     setTitle(this.playBtn, tr('{0} (espaço na linha do tempo)', [playLabel]));
     this.syncSpeed();
-    setHidden(this.demoBtn, !(r?.hasDemo && r.hasReal));
-    this.demoBtn.classList.toggle('is-on', this.includeDemo);
-    setAttr(this.demoBtn, 'aria-pressed', String(this.includeDemo));
 
     this.renderDays();
     if (r) {
@@ -381,8 +366,6 @@ export class TimelapsePlayer implements UiComponent {
       return;
     }
     this.replay = replay;
-    // Só demonstração no dia (ex.: o gerador do GIF): mostra; com agentes de verdade, eles primeiro.
-    this.includeDemo = !replay.hasReal;
     this.status = 'ready';
     this.message = '';
     this.chartSig = '';
@@ -446,7 +429,7 @@ export class TimelapsePlayer implements UiComponent {
     const r = this.replay;
     if (!r) return;
     r.moveTo(this.t);
-    this.ctx.store.pushReplay(r.snapshot(this.t, { includeDemo: this.includeDemo }));
+    this.ctx.store.pushReplay(r.snapshot(this.t));
   }
 
   /** Pula para `t`: recomeça o mundo (todos já no lugar) e publica o estado daquele instante. */
@@ -525,7 +508,7 @@ export class TimelapsePlayer implements UiComponent {
     const r = this.replay;
     const w = this.chart.clientWidth;
     const hgt = this.chart.clientHeight;
-    const sig = `${r?.day}|${r?.records.length}|${this.includeDemo}|${w}x${hgt}`;
+    const sig = `${r?.day}|${r?.records.length}|${w}x${hgt}`;
     if (!force && sig === this.chartSig) return;
     this.chartSig = sig;
     const g = this.chart.getContext('2d');
@@ -538,10 +521,9 @@ export class TimelapsePlayer implements UiComponent {
     this.peaksEl.replaceChildren();
     this.ticksEl.replaceChildren();
     if (!r) return;
-    const view = { includeDemo: this.includeDemo };
     const span = Math.max(1, r.to - r.from);
     const x = (at: number) => ((at - r.from) / span) * w;
-    const buckets = r.buckets(view);
+    const buckets = r.buckets();
     const max = Math.max(1, ...buckets.map((b) => b.present));
     const bw = Math.max(1, (BUCKET_MS / span) * w + 0.5);
     const css = getComputedStyle(this.ctx.root);
@@ -566,7 +548,7 @@ export class TimelapsePlayer implements UiComponent {
         g.fillRect(bx, hgt - Math.max(hp, hw) - 2, bw, 2);
       }
     }
-    for (const p of r.peaks(view)) {
+    for (const p of r.peaks()) {
       const label = tr('Pico às {0}: {1} {2}', [hhmm(p.at), p.working, p.working === 1 ? tr('agente trabalhando') : tr('agentes trabalhando')]);
       const btn = h('button', { class: 'ui-lapse__peak', type: 'button', title: label, attrs: { 'aria-label': label }, style: `left: ${((p.at - r.from) / span) * 100}%` });
       btn.innerHTML = TIMELAPSE_ICONS.peak;

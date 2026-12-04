@@ -8,7 +8,7 @@
 //   vez por navegador; "Criar personagem" abre a janela do Habblaud World na tela do personagem.
 // Quem decide é nextWorldPopup (world-model.ts, puro e testado); a memória vai ao localStorage quando o popup aparece
 // (sem armazenamento, vale só para esta página). Só com o servidor do World configurado e a página aberta pelo próprio
-// computador: nunca pela porta do celular, no timelapse ou no modo demonstração.
+// computador: nunca pela porta do celular ou no timelapse.
 import { tr } from '../../../../shared/i18n';
 import type { WorldSource } from '../../net/world';
 import type { UiComponent, UiContext } from '../context';

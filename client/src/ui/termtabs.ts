@@ -99,7 +99,7 @@ ${doing}` : ''}${live ? tr(' (interativo)') : ''}`);
     this.roomId = agent?.roomId ?? null;
     const peers = agent
       ? (this.ctx.store.snapshot?.agents ?? [])
-          .filter((a) => a.kind === 'main' && a.roomId === agent.roomId && a.status !== 'offline' && !a.id.startsWith('demo:'))
+          .filter((a) => a.kind === 'main' && a.roomId === agent.roomId && a.status !== 'offline')
           .sort((x, y) => x.startedAt - y.startedAt || x.id.localeCompare(y.id))
       : [];
     this.peers = agent ? orderAgents(agent.roomId, peers, (a) => a.sessionId) : [];

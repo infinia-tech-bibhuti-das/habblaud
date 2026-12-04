@@ -616,7 +616,6 @@ function runPlan(plan: UpPlan, port: number, build: boolean): { copyFailed: bool
 interface Health {
   ok: boolean;
   version?: string;
-  demo?: boolean;
   docker?: boolean;
   sources?: SourceInfo[];
   accounts?: Array<{ id: string; usageStatus: AccountInfo['usageStatus'] }>;
@@ -677,7 +676,7 @@ async function up(opts: Options, port: number): Promise<void> {
   if (!mounts.length) {
     warn(
       tr('nenhuma pasta do Claude Code (com projects/ ou sessions/) foi encontrada em ~/.claude*.\n') +
-        tr('  O escritório vai abrir vazio (dá para ligar o modo demonstração na interface).\n') +
+        tr('  O escritório vai abrir vazio.\n') +
         tr('  Se as contas estiverem em outro lugar: HABBLAUD_CLAUDE_DIRS=/caminho/conta1,/caminho/conta2 npm run docker:up'),
     );
   }

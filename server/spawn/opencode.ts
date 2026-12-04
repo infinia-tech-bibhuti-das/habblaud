@@ -7,8 +7,11 @@
 //          deleted: it can still be restored in infiniacode. The character leaves when it goes idle/archived.
 // The service URL/password are re-read from service.json on every call. Never throws: errors come back as values.
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { tr } from '../../shared/i18n';
+import { type Attachment, type AttachmentStore, attachmentsRoot, promptWithAttachments, writeAttachments } from './attachments';
 
 export const PROMPT_MAX = 8_000;
 export const FOLDER_MAX = 1_024;
@@ -17,11 +20,55 @@ const TIMEOUT_MS = 10_000;
 
 export type ControlResult<T = object> = ({ ok: true } & T) | { ok: false; status: number; error: string };
 
+/** Um comando de barra do infiniacode (o nome sem a barra). */
+export interface SpawnCommand {
+  name: string;
+  description?: string;
+}
+
+/**
+ * `/nome argumentos` no começo do pedido: o comando e o texto que vai junto. Devolve null quando não é um comando
+ * (uma barra no meio de um caminho, por exemplo: `/usr/bin` não casa porque o nome não pode ter outra barra).
+ */
+export function parseSlashCommand(prompt: string): { name: string; text: string } | null {
+  const m = /^\/([A-Za-z0-9][A-Za-z0-9._:-]*)(?:\s+([\s\S]*))?$/.exec(prompt.trim());
+  if (!m) return null;
+  return { name: m[1], text: (m[2] ?? '').trim() };
+}
+
 export interface OpencodeControl {
   /** macOS native "Choose Folder" dialog on this computer → absolute path (cancelled = ok:false, status 499). */
   pickFolder(): Promise<ControlResult<{ path: string }>>;
+  /** Slash commands available in a project folder (GET /api/command). */
+  commands(folder: string): Promise<ControlResult<{ commands: SpawnCommand[] }>>;
   start(raw: unknown): Promise<ControlResult<{ sessionId: string }>>;
   stop(sessionId: string): Promise<ControlResult>;
+}
+
+/**
+ * Anexos do infiniacode: o serviço só aceita texto, então os arquivos vão para ~/.habblaud/attachments (como no Claude
+ * Code) e o pedido ganha a lista dos caminhos para o agente ler. Devolve o corpo pronto para start().
+ */
+export function prepareOpencodeSpawn(
+  raw: unknown,
+  attachments: AttachmentStore | undefined,
+  opts: { write?: (id: string, files: readonly Attachment[]) => string[]; newId?: () => string } = {},
+): { body: Record<string, unknown> } | { error: string } {
+  const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const ids = body.attachments;
+  if (ids === undefined || (Array.isArray(ids) && !ids.length)) return { body };
+  if (!attachments) return { error: tr('anexos desligados') };
+  const taken = attachments.take(ids);
+  if ('error' in taken) return { error: taken.error };
+  try {
+    const write = opts.write ?? ((id, files) => writeAttachments(attachmentsRoot(), id, files));
+    const paths = write(opts.newId?.() ?? randomUUID(), taken);
+    return { body: { ...body, prompt: promptWithAttachments(typeof body.prompt === 'string' ? body.prompt : '', paths) } };
+  } catch (err) {
+    return { error: tr('não deu para gravar os anexos ({0})', [(err as Error).message]) };
+  } finally {
+    attachments.release(taken.reduce((n, f) => n + f.data.length, 0));
+  }
 }
 
 export function createOpencodeControl(serviceFile: string, opts: { fetchImpl?: typeof fetch; isDir?: (p: string) => boolean } = {}): OpencodeControl {
@@ -84,6 +131,21 @@ export function createOpencodeControl(serviceFile: string, opts: { fetchImpl?: t
       });
     },
 
+    async commands(folder) {
+      const dir = typeof folder === 'string' ? folder.trim() : '';
+      if (!dir || dir.length > FOLDER_MAX || !isAbsolute(dir)) return { ok: false, status: 400, error: 'choose a project folder (absolute path)' };
+      const listed = await call('GET', `/api/command?location[directory]=${encodeURIComponent(dir)}`);
+      if (!listed.ok) return { ok: false, status: listed.status, error: `infiniacode could not list its commands: ${listed.text ?? ''}`.trim() };
+      const data = (listed.json as { data?: unknown } | undefined)?.data;
+      const commands: SpawnCommand[] = [];
+      for (const item of Array.isArray(data) ? data : []) {
+        const o = item as { name?: unknown; description?: unknown };
+        if (typeof o?.name !== 'string' || !o.name) continue;
+        commands.push(typeof o.description === 'string' ? { name: o.name, description: o.description } : { name: o.name });
+      }
+      return { ok: true, commands };
+    },
+
     async start(raw) {
       const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
       const folder = typeof r.folder === 'string' ? r.folder.trim() : '';
@@ -95,7 +157,16 @@ export function createOpencodeControl(serviceFile: string, opts: { fetchImpl?: t
       const created = await call('POST', '/api/session', { title, location: { directory: folder } });
       const id = (created.json as { data?: { id?: string } } | undefined)?.data?.id;
       if (!created.ok || !id || !SESSION_ID.test(id)) return { ok: false, status: created.ok ? 502 : created.status, error: `infiniacode could not create the session: ${created.text ?? ''}`.trim() };
-      if (prompt) {
+      const command = prompt ? parseSlashCommand(prompt) : null;
+      if (command) {
+        const sent = await call('POST', `/api/session/${id}/command`, { name: command.name, text: command.text });
+        // 404 = comando desconhecido. Pode ser só um pedido começando com "/": manda como texto normal.
+        if (!sent.ok && sent.status !== 404) return { ok: false, status: sent.status, error: `session ${id} created, but the command was not accepted: ${sent.text ?? ''}`.trim() };
+        if (!sent.ok) {
+          const fallback = await call('POST', `/api/session/${id}/prompt`, { text: prompt, delivery: 'queue' });
+          if (!fallback.ok) return { ok: false, status: fallback.status, error: `session ${id} created, but the instruction was not accepted: ${fallback.text ?? ''}`.trim() };
+        }
+      } else if (prompt) {
         const sent = await call('POST', `/api/session/${id}/prompt`, { text: prompt, delivery: 'queue' });
         if (!sent.ok) return { ok: false, status: sent.status, error: `session ${id} created, but the instruction was not accepted: ${sent.text ?? ''}`.trim() };
       }

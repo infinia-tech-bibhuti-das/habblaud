@@ -370,8 +370,9 @@ export class OpencodeSource implements AgentSource {
     const s = t.session;
     const recent = now - (s.time?.updated ?? 0) < IDLE_MS;
     const isSub = !!s.parentID;
-    // Archived (off-boarded from the office or in infiniacode): out, even if it was updated a moment ago.
-    const archived = !!s.time?.archived;
+    // Archived (off-boarded from the office or in infiniacode): out. But an archived session can be reopened and keep
+    // running in infiniacode; while it is in /api/session/active it is real work, so it stays (and its children too).
+    const archived = !!s.time?.archived && !running;
     const shouldBeIn = !archived && (isSub ? running : running || recent);
 
     if (!shouldBeIn) {

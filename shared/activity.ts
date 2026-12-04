@@ -1,5 +1,5 @@
 // Tradução de chamadas de ferramenta do Claude Code em atividades legíveis (PT-BR).
-// Código puro, usado pelo servidor (transcripts reais) e pelo simulador de demonstração.
+// Código puro, usado pelo servidor (transcripts reais) e pela página.
 import type { ActivityKind, AskQuestion } from './types';
 import { tr } from './i18n';
 

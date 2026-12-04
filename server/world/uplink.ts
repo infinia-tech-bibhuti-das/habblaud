@@ -46,7 +46,6 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname } from 'node:path';
 import { dayKeyOf, systemTimeZone } from '../../shared/daystats';
 import { tr } from '../../shared/i18n';
-import { isDemoId } from '../../shared/timeline';
 import type { AgentInfo } from '../../shared/types';
 import type { WorldBuildingMeta, WorldBuildingStatus, WorldBuildingStop, WorldLastUplink, WorldUplinkAck } from '../../shared/world/api';
 import { projectWithReport } from '../../shared/world/projection';
@@ -132,7 +131,7 @@ export interface BuildingUplinkOptions {
   store: WorldSettingsStore;
   /** Pode agir pela conta (trava do terminal). */
   canAct: () => boolean;
-  /** Agentes do escritório (Office.list(): só os reais; os do demo são filtrados de novo aqui e na projeção). */
+  /** Agentes do escritório (Office.list()). */
   agents: () => readonly AgentInfo[];
   /** Avisa a cada mudança do escritório (Office.onChange). */
   subscribe?: (cb: () => void) => () => void;
@@ -699,9 +698,9 @@ export class BuildingUplink {
     this.signals.observe(this.realAgents(), this.now());
   }
 
-  /** Os agentes do escritório que podem subir (os do modo demonstração nunca). */
+  /** Os agentes do escritório que podem subir. */
   private realAgents(): AgentInfo[] {
-    return this.o.agents().filter((a) => !isDemoId(a.id));
+    return [...this.o.agents()];
   }
 
   /** Mudou algo: projeta depois de `debounceMs` desde a primeira mudança (sem reiniciar a espera), respeitando `minGapMs`. */

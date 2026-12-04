@@ -7,8 +7,7 @@
 // - guarda as mensagens de cada agente na ordem e acompanha a situação delas (queued → sent → delivered/failed);
 // - falha as que ninguém buscou, as que a sessão não confirmou, as do agente que saiu e as de uma conversa que já
 //   trocou (/clear, /resume): cada mensagem vale só para a sessão em que foi mandada;
-// - põe a atividade "Mensagem pelo Habblaud" no agente quando a sessão confirma a entrega;
-// - simula a entrega para os agentes do demo (nada vai a uma sessão de verdade).
+// - põe a atividade "Mensagem pelo Habblaud" no agente quando a sessão confirma a entrega.
 // O texto vai à sessão exatamente como foi digitado (é do próprio usuário) e nunca sai nas respostas da página nem
 // no log; só a atividade do feed leva o começo dele, mascarado e cortado.
 //
@@ -34,8 +33,6 @@ export const QUEUED_TIMEOUT_MS = 60_000;
 export const SENT_TIMEOUT_MS = 30_000;
 /** Mensagem resolvida (entregue ou não) fica este tempo para GET /api/messages/:id e depois some. */
 export const KEEP_MS = 10 * 60_000;
-/** Entrega fictícia de uma mensagem a um agente do demo. */
-export const DEMO_DELIVERY_MS = 1_000;
 export const MAX_TEXT = MESSAGE_MAX;
 /** Mensagens ainda não resolvidas por agente (a próxima recebe 429). */
 export const MAX_OPEN = 5;
@@ -79,10 +76,6 @@ export interface CodexDeliveryOptions {
 
 export interface MessageRegistryOptions {
   office: OfficeLike;
-  /** Agente do demo (Office.demoAgent): esses só existem no snapshot. */
-  demoAgent?: (id: string) => AgentInfo | undefined;
-  /** Entrega fictícia a um agente do demo (Office.deliverDemoMessage); false = ele já saiu. */
-  demoDeliver?: (agentId: string, text: string) => boolean;
   /** Mensagens aos agentes do Codex; ausente = eles não recebem. */
   codex?: CodexDeliveryOptions;
   /** Messages to infiniacode / opencode agents, through the service API (messages/opencode.ts); absent = they don't receive. */
@@ -94,7 +87,6 @@ export interface MessageRegistryOptions {
   queuedTimeoutMs?: number;
   sentTimeoutMs?: number;
   keepMs?: number;
-  demoDeliveryMs?: number;
 }
 
 export type SendResult = { message: OutboxMessage } | { error: 'not-found' | 'too-many' } | { error: 'unavailable'; reason: string };
@@ -124,8 +116,6 @@ interface Entry {
   /** Sessão que buscou a mensagem (sent): só ela confirma a entrega. */
   session?: string;
   sentAt?: number;
-  /** Mensagem a um agente do demo: nunca sai pela caixa de entrada. */
-  demo?: boolean;
   /** Mensagem a um agente do Codex: sai pelo entregador do Codex ('node' = o servidor rodou; 'bridge' = o auxiliar). */
   codex?: true;
   /** Message to an infiniacode / opencode agent: delivered through the service API. */
@@ -201,7 +191,6 @@ export class MessageRegistry {
   private readonly queuedTimeoutMs: number;
   private readonly sentTimeoutMs: number;
   private readonly keepMs: number;
-  private readonly demoDeliveryMs: number;
 
   constructor(private readonly opts: MessageRegistryOptions) {
     this.now = opts.now ?? Date.now;
@@ -209,7 +198,6 @@ export class MessageRegistry {
     this.queuedTimeoutMs = opts.queuedTimeoutMs ?? QUEUED_TIMEOUT_MS;
     this.sentTimeoutMs = opts.sentTimeoutMs ?? SENT_TIMEOUT_MS;
     this.keepMs = opts.keepMs ?? KEEP_MS;
-    this.demoDeliveryMs = opts.demoDeliveryMs ?? DEMO_DELIVERY_MS;
   }
 
   start(): void {
@@ -268,11 +256,9 @@ export class MessageRegistry {
    */
   send(raw: unknown): SendResult {
     const { agentId, text } = parseSend(raw);
-    const real = this.opts.office.get(agentId);
-    const demo = real ? undefined : this.opts.demoAgent?.(agentId);
-    const agent = real ?? demo;
+    const agent = this.opts.office.get(agentId);
     if (!agent) return { error: 'not-found' };
-    const reason = unavailableReason(agent, real ? this.canMessage(agentId) : demo!.canMessage === true);
+    const reason = unavailableReason(agent, this.canMessage(agentId));
     if (reason) return { error: 'unavailable', reason };
     let open = 0;
     for (const e of this.messages.values()) if (e.msg.agentId === agentId && !isFinal(e)) open++;
@@ -281,9 +267,8 @@ export class MessageRegistry {
     const now = this.now();
     const id = `m-${now.toString(36)}-${++this.seq}-${randomBytes(9).toString('base64url')}`;
     const entry: Entry = { msg: { id, agentId, status: 'queued', createdAt: now, updatedAt: now }, text, activity: describeMessage(text), target: agent.sessionId };
-    if (demo) entry.demo = true;
-    else if (real?.provider === 'codex') entry.codex = true;
-    else if (real?.provider === 'opencode') entry.opencode = true;
+    if (agent.provider === 'codex') entry.codex = true;
+    else if (agent.provider === 'opencode') entry.opencode = true;
     this.messages.set(id, entry);
     const out = { ...entry.msg };
     if (entry.codex) this.pumpCodex();
@@ -321,7 +306,7 @@ export class MessageRegistry {
     const out: InboxMessage[] = [];
     for (const e of this.messages.values()) {
       if (out.length >= INBOX_BATCH) break;
-      if (e.demo || e.codex || e.opencode || e.msg.agentId !== agent.id || e.msg.status !== 'queued' || e.target !== session) continue;
+      if (e.codex || e.opencode || e.msg.agentId !== agent.id || e.msg.status !== 'queued' || e.target !== session) continue;
       this.setStatus(e, 'sent', now);
       e.session = session;
       e.sentAt = now;
@@ -342,7 +327,7 @@ export class MessageRegistry {
     const now = this.now();
     for (const x of ackResults(r)) {
       const e = this.messages.get(x.id);
-      if (!e || e.demo || e.codex || e.opencode || e.session !== session) continue;
+      if (!e || e.codex || e.opencode || e.session !== session) continue;
       if (e.msg.status !== 'sent' && !(e.msg.status === 'failed' && e.late)) continue;
       if (x.ok) this.finish(e, 'delivered', now);
       else this.fail(e, now, x.error ?? ERR_REFUSED);
@@ -399,20 +384,12 @@ export class MessageRegistry {
     }
   }
 
-  /** Relógio: prazos, agente que saiu, entrega fictícia do demo, presença que venceu e limpeza das resolvidas. */
+  /** Relógio: prazos, agente que saiu, presença que venceu e limpeza das resolvidas. */
   tick(): void {
     const now = this.now();
     for (const [id, e] of this.messages) {
       if (isFinal(e)) {
         if (now - e.msg.updatedAt >= this.keepMs) this.messages.delete(id);
-        continue;
-      }
-      if (e.demo) {
-        if (!present(this.opts.demoAgent?.(e.msg.agentId))) this.fail(e, now, ERR_GONE);
-        else if (now - e.msg.createdAt >= this.demoDeliveryMs) {
-          if (this.opts.demoDeliver?.(e.msg.agentId, e.text)) this.finish(e, 'delivered', now);
-          else this.fail(e, now, ERR_GONE);
-        }
         continue;
       }
       const a = this.opts.office.get(e.msg.agentId);
@@ -529,8 +506,7 @@ export class MessageRegistry {
     delete e.late;
     if (status === 'delivered') {
       delete e.msg.error;
-      // A do demo vai para o agente fictício (Office.deliverDemoMessage).
-      if (!e.demo) this.opts.office.addActivity(e.msg.agentId, { id: `${e.msg.agentId}#msg:${e.msg.id}`, at: now, ...e.activity }, false);
+      this.opts.office.addActivity(e.msg.agentId, { id: `${e.msg.agentId}#msg:${e.msg.id}`, at: now, ...e.activity }, false);
     }
     e.text = '';
   }

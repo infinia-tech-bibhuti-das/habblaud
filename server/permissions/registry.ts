@@ -79,10 +79,6 @@ export interface RegistryOptions {
    * que o hook calcula não sabe dos ids desambiguados, ex. ".codex~2"). undefined = vale a conta do hook.
    */
   codexAccount?: (account: string | undefined, codexHome: string | undefined) => string | undefined;
-  /** Decisão para um pedido fictício do demo (Office.decideDemoPermission); true = era do demo. */
-  demoDecide?: (id: string, d: PermissionDecision) => boolean;
-  /** Detalhe de um pedido fictício do demo (o snapshot já o traz). */
-  demoDetail?: (id: string) => PermissionRequestInfo | undefined;
   now?: () => number;
   /** Intervalo do relógio interno (start). */
   tickMs?: number;
@@ -459,7 +455,7 @@ export class PermissionRegistry {
   detail(id: string): PermissionRequestInfo | undefined {
     const p = this.pending.get(id);
     if (p && !p.outcome) return { ...p.info, ...this.queueOf(p) };
-    return this.opts.demoDetail?.(id);
+    return undefined;
   }
 
   /**
@@ -506,15 +502,10 @@ export class PermissionRegistry {
     return { result, cancel: () => waiter && this.dropWaiter(p, waiter) };
   }
 
-  /** Decisão da página. Pedido do demo vai para `demoDecide` (com as mesmas regras para as perguntas). */
+  /** Decisão da página. */
   decide(id: string, d: PermissionDecision): DecideResult {
     const p = this.pending.get(id);
-    if (!p) {
-      const demo = this.opts.demoDetail?.(id);
-      if (demo && unsupportedByCodex(demo, d)) return 'unsupported';
-      if (demo && (wrongKind(demo, d) || (d.behavior === 'answer' && !checkAnswers(demo.questions ?? [], d.answers)))) return 'invalid-answer';
-      return this.opts.demoDecide?.(id, d) ? 'ok' : 'not-found';
-    }
+    if (!p) return 'not-found';
     if (p.outcome) return 'conflict';
     if (unsupportedByCodex(p.info, d)) return 'unsupported';
     if (d.suggestion !== undefined && !p.info.suggestions?.some((s) => s.index === d.suggestion)) return 'invalid';

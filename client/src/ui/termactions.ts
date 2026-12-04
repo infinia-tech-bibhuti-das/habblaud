@@ -1,6 +1,6 @@
 // Botões do topo da janela de terminal: "Assumir daqui" (sessão aberta noutro terminal: encerra lá e continua a
 // mesma conversa aqui, interativa) e "Encerrar". Os dois pedem um segundo clique.
-// Só para agentes principais reais (os do demo não têm processo) e com o terminal interativo ligado.
+// Só para agentes principais reais e com o terminal interativo ligado.
 import type { AgentInfo } from '../../../shared/types';
 import type { UiContext } from './context';
 import { h, setHidden, setText, setTitle } from './dom';

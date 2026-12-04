@@ -63,7 +63,7 @@ export class Splash implements UiComponent {
 export function officeIsEmpty(ctx: UiContext): boolean {
   const { store } = ctx;
   const snap = store.snapshot;
-  const connected = store.connection === 'open' || store.connection === 'mock';
+  const connected = store.connection === 'open';
   // No timelapse, um momento sem ninguém não é "abra o Claude Code (ou o Codex)".
   return connected && !store.replaying && !!snap && snap.agents.length === 0 && snap.rooms.length === 0;
 }
@@ -71,8 +71,6 @@ export function officeIsEmpty(ctx: UiContext): boolean {
 export class EmptyState implements UiComponent {
   readonly el: HTMLElement;
   private hint: HTMLElement;
-  private demoBtn: HTMLButtonElement;
-  private busy = false;
 
   constructor(private ctx: UiContext) {
     const art = h('div', { class: 'ui-empty__art', attrs: { 'aria-hidden': 'true' } });
@@ -91,40 +89,21 @@ export class EmptyState implements UiComponent {
     });
     art.append(img);
     this.hint = h('p', { class: 'ui-empty__text' });
-    this.demoBtn = h('button', { class: 'ui-btn ui-btn--primary', type: 'button', text: tr('Ver demonstração'), on: { click: () => void this.startDemo() } });
     this.el = h(
       'section',
       { class: 'ui-empty', hidden: true, attrs: { 'aria-labelledby': 'ui-empty-title' } },
       art,
       h('h2', { class: 'ui-empty__title', text: tr('O escritório está vazio'), attrs: { id: 'ui-empty-title' } }),
       this.hint,
-      this.demoBtn,
     );
   }
 
   render(): void {
-    const { store } = this.ctx;
-    const snap = store.snapshot;
+    const snap = this.ctx.store.snapshot;
     const show = officeIsEmpty(this.ctx);
     setHidden(this.el, !show);
     if (!show || !snap) return;
     setText(this.hint, emptyOfficeHint(snap.accounts));
-    this.demoBtn.disabled = this.busy;
-    setHidden(this.demoBtn, store.mock);
-  }
-
-  private async startDemo(): Promise<void> {
-    this.busy = true;
-    this.ctx.invalidate();
-    try {
-      const ok = await this.ctx.store.setDemo(true);
-      if (!ok) this.ctx.announce(tr('Não foi possível ligar a demonstração.'));
-    } catch {
-      this.ctx.announce(tr('Não foi possível falar com o servidor.'));
-    } finally {
-      this.busy = false;
-      this.ctx.invalidate();
-    }
   }
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PART_KEYS } from '../../../../shared/appearance';
 import { TRAIT_IDS } from '../../../../shared/world/traits';
-import { FAKE_UPLINK, WORLD_UI_ERROR_CODES, type WorldBuildingStatus, type WorldBuildingStop, type WorldMeta } from '../../net/world';
+import { WORLD_UI_ERROR_CODES, type WorldBuildingStatus, type WorldBuildingStop, type WorldMeta } from '../../net/world';
 import {
   APPEAL_EMAIL,
   appealMailto,
@@ -52,7 +52,7 @@ import {
   type WorldUi,
 } from './world-model';
 
-const LOCAL: WorldGate = { remote: false, local: true, terminal: true, fake: false };
+const LOCAL: WorldGate = { remote: false, local: true, terminal: true };
 const meta = (state: WorldMeta['state'], extra: Partial<WorldMeta> = {}): WorldMeta => ({ enabled: true, configured: true, state, ...extra });
 
 describe('quando a seção aparece', () => {
@@ -65,7 +65,6 @@ describe('quando a seção aparece', () => {
     expect(worldSectionMode(meta('off', { enabled: false, configured: false }), LOCAL)).toBe('hidden');
     expect(worldSectionMode(meta('off', { configured: false }), LOCAL)).toBe('hidden');
     expect(worldSectionMode(meta('off'), LOCAL)).toBe('hidden');
-    expect(worldSectionMode(meta('off', { configured: false }), { ...LOCAL, fake: true })).toBe('hidden');
   });
 
   it('pela porta remota (celular), some; sem a trava do terminal ou fora do localhost, só o aviso', () => {
@@ -73,11 +72,6 @@ describe('quando a seção aparece', () => {
     expect(worldSectionMode(meta('logged_out'), { ...LOCAL, terminal: false })).toBe('local_only');
     expect(worldSectionMode(meta('logged_out'), { ...LOCAL, local: false })).toBe('local_only');
     expect(worldSectionMode(meta('waiting'), LOCAL)).toBe('active');
-  });
-
-  it('no modo demonstração (falso) as travas não valem, mas a porta remota continua escondendo', () => {
-    expect(worldSectionMode(meta('logged_out'), { remote: false, local: false, terminal: false, fake: true })).toBe('active');
-    expect(worldSectionMode(meta('logged_out'), { remote: true, local: false, terminal: false, fake: true })).toBe('hidden');
   });
 });
 
@@ -147,7 +141,6 @@ describe('popups de lançamento', () => {
   it('nunca no timelapse, no modo demonstração, pela porta remota, fora do computador ou sem servidor', () => {
     for (const state of ['logged_out', 'waiting', 'approved'] as const) {
       expect(nextWorldPopup(meta(state), { ...gate, replaying: true }, none, NOW).show, `${state} replay`).toBeNull();
-      expect(nextWorldPopup(meta(state), { ...gate, fake: true }, none, NOW).show, `${state} fake`).toBeNull();
       expect(nextWorldPopup(meta(state), { ...gate, remote: true }, none, NOW).show, `${state} remote`).toBeNull();
       expect(nextWorldPopup(meta(state), { ...gate, local: false }, none, NOW).show, `${state} local`).toBeNull();
       expect(nextWorldPopup(meta(state), { ...gate, terminal: false }, none, NOW).show, `${state} terminal`).toBeNull();
@@ -453,9 +446,10 @@ describe('motivos de recusa de uma remessa', () => {
   });
 
   it('o JSON da janela é o mesmo objeto, com recuo de 2 espaços', () => {
-    const text = prettyUplink(FAKE_UPLINK);
-    expect(JSON.parse(text)).toEqual(FAKE_UPLINK);
-    expect(text.split('\n')[1]).toBe('  "v": 1,');
+    const sample = { v: 1 } as unknown as Parameters<typeof prettyUplink>[0];
+    const text = prettyUplink(sample);
+    expect(JSON.parse(text)).toEqual(sample);
+    expect(text.split('\n')[1]).toBe('  "v": 1');
   });
 });
 
@@ -468,7 +462,6 @@ describe('tema e chip do topo', () => {
     expect(themeGoesToWorld(meta('approved', { enabled: false }), LOCAL)).toBe(false);
     expect(themeGoesToWorld(meta('approved'), { ...LOCAL, terminal: false })).toBe(false);
     expect(themeGoesToWorld(meta('approved'), { ...LOCAL, remote: true })).toBe(false);
-    expect(themeGoesToWorld(meta('approved'), { remote: false, local: false, terminal: false, fake: true })).toBe(true);
     expect(themeGoesToWorld(undefined, LOCAL)).toBe(false);
   });
 

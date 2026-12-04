@@ -85,8 +85,6 @@ export interface CitySocialOptions {
   teleported(): void;
   /** Aplica uma mensagem guardada (o `pos` do teletransporte, que só vale com a tela já escura). */
   replay(msg: unknown): void;
-  /** Modo demonstração com `?fireworks=1`: o botão de teste dos fogos chama isto (a cidade falsa comemora). */
-  testFireworks?: () => void;
 }
 
 function isTyping(t: EventTarget | null): boolean {
@@ -125,7 +123,6 @@ export class CitySocial implements CityFx {
   private readonly fadeEl: HTMLElement;
   private readonly panel: TeleportPanel;
   private readonly dock: HTMLElement;
-  private readonly testBtn: HTMLButtonElement | null = null;
   private dockKey = '';
   private city: WorldSceneCity | null = null;
   /** A meta que acabou de bater: o termômetro fica cheio durante os fogos. */
@@ -146,12 +143,7 @@ export class CitySocial implements CityFx {
     this.fadeEl = h('div', { class: 'ui-city-fade', hidden: true, attrs: { 'aria-hidden': 'true' } });
     this.panel = new TeleportPanel({ go: (code) => this.teleport(code), random: () => this.teleport() });
     this.dock = h('div', { class: 'ui-city-dock', role: 'toolbar', attrs: { 'aria-label': tr('Ações perto de você') } });
-    const params = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
-    if (o.testFireworks && params?.has('fireworks')) {
-      const test = o.testFireworks;
-      this.testBtn = h('button', { class: 'ui-city-testfw', type: 'button', text: `🎆 ${tr('Testar os fogos')}`, on: { click: () => test() } });
-    }
-    this.el = h('div', { class: 'ui-city-social' }, this.dock, this.panel.el, this.wheel.el, this.fadeEl, this.testBtn);
+    this.el = h('div', { class: 'ui-city-social' }, this.dock, this.panel.el, this.wheel.el, this.fadeEl);
     window.addEventListener('keydown', this.onKeyDown, true);
   }
 

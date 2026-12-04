@@ -168,9 +168,9 @@ Now open Claude Code in any project and watch your agent arrive by elevator. �
 ### 3. Install the Habblaud mod in Claude Code (recommended)
 
 ```bash
-npm run mod:install                        # o mod e os plugins de permissões e de mensagens, em cada conta
-npm run mod:install -- --sem-permissoes    # sem responder permissões e perguntas pelo escritório
-npm run mod:install -- --sem-mensagens     # sem mandar mensagens aos agentes pelo escritório
+npm run mod:install                        # the mod and the permissions and messages plugins, on each account
+npm run mod:install -- --sem-permissoes    # without answering permissions and questions from the office
+npm run mod:install -- --sem-mensagens     # without sending messages to agents from the office
 ```
 
 Habblaud ships a [mod](https://code.claude.com/docs/en/plugins/mods/overview) (a plugin that runs inside
@@ -200,8 +200,8 @@ Without mods, live usage and answering from the office come from two installers 
 `settings.json` (with a backup first):
 
 ```bash
-npm run usage:install    # põe um "tap" na frente do statusline de cada conta, que captura o uso de 5h/semanal
-npm run hooks:install    # acrescenta o hook PermissionRequest, para responder permissões pelo escritório
+npm run usage:install    # puts a "tap" in front of each account's statusline, capturing 5-hour/weekly usage
+npm run hooks:install    # adds the PermissionRequest hook, to answer permissions from the office
 ```
 
 Your statusline keeps looking the same. To undo: `npm run usage:uninstall` and `npm run hooks:uninstall`.
@@ -220,7 +220,7 @@ reads the conversations, without installing anything. To see Codex **live** (wha
 approve commands from the office, install the hooks:
 
 ```bash
-npm run codex:install      # acrescenta os hooks do Habblaud em ~/.codex/hooks.json (backup antes; os outros ficam)
+npm run codex:install      # adds Habblaud's hooks to ~/.codex/hooks.json (backup first; others stay)
 npm run codex:status       # confere
 ```
 
@@ -289,7 +289,7 @@ every request on it requires a login. What separates the two is the port the con
 header. Nothing of this exists until you run the setup: without it, no extra port is published.
 
 ```bash
-npm run remote:setup   # usuário, senha, nome do endereço e (opcional) um endereço próprio
+npm run remote:setup   # username, password, address name and (optional) your own address
 npm run docker:up
 ```
 
@@ -363,8 +363,8 @@ Habblaud was called **CodeTown** up to 0.3.2. After `git pull`, run once:
 
 ```bash
 npm install
-npm run mod:install      # troca o marketplace e os plugins codetown pelos habblaud, em cada conta
-npm run docker:up        # tira o container codetown e copia os dados do volume antigo para o novo
+npm run mod:install      # swaps the codetown marketplace and plugins for habblaud, on each account
+npm run docker:up        # removes the codetown container and copies data from the old volume to the new one
 ```
 
 - **Mod:** until you run `mod:install`, the accounts' Claude Code complains about the `codetown` marketplace (the
@@ -383,12 +383,12 @@ npm run docker:up        # tira o container codetown e copia os dados do volume 
 ### Uninstalling
 
 ```bash
-npm run mod:uninstall                       # tira o mod, os plugins de permissões e de mensagens e o marketplace
-npm run codex:uninstall                     # tira os hooks do Habblaud do Codex (os outros ficam)
-npm run docker:down                         # para o container
-docker volume rm habblaud_habblaud-data     # apaga os dados do container (nomes, salas, linha do tempo e estatísticas)
-docker image rm habblaud:local              # apaga a imagem
-rm -rf ~/.habblaud                          # apaga os dados locais (uso capturado, nomes, salas, linha do tempo e estatísticas)
+npm run mod:uninstall                       # removes the mod, the permissions and messages plugins and the marketplace
+npm run codex:uninstall                     # removes Habblaud's hooks from Codex (others stay)
+npm run docker:down                         # stops the container
+docker volume rm habblaud_habblaud-data     # deletes the container data (names, rooms, timeline and statistics)
+docker image rm habblaud:local              # deletes the image
+rm -rf ~/.habblaud                          # deletes local data (captured usage, names, rooms, timeline and statistics)
 ```
 
 Then just delete the project folder — run `mod:uninstall` **first**, or the accounts' Claude Code will start
@@ -512,7 +512,7 @@ open the same window, with tabs for the other agents in the same project.
 
 - Session opened here: it's the real Claude Code (type, answer; Esc interrupts the agent, as in the terminal).
 - Session opened in another terminal: **Take over here** (at the top of the window) ends the session there and continues the **same
-  conversation** here (`claude --resume <sessão>`, in the same folder and account). The character keeps its name. On Windows, the
+  conversation** here (`claude --resume <session>`, in the same folder and account). The character keeps its name. On Windows, the
   terminal the session came from goes back to normal (Habblaud turns off the mouse/keyboard modes that Claude turned on).
 - **End** closes the session, whether it's here or in another terminal (the conversation is saved).
 - **New session** (in the room's drawer) opens a new Claude Code in the project folder.
@@ -799,7 +799,7 @@ account stays only here, in `~/.habblaud/world.json` (permission 600; in Docker,
 **Privacy.** Nothing about your work leaves your computer. From the building, only this goes out: the theme, one floor
 per open room (with a random code that changes every day) and, for each agent, main or subagent, the tool, the status,
 the appearance, a drawn name and the band of tasks completed that day. Paths, project names, titles, commands,
-messages, code, cost, model, branch and your Claude account never leave. The full list, field by field (in Portuguese):
+messages, code, cost, model, branch and your Claude account never leave. The full list, field by field:
 [docs/world/privacidade.md](docs/world/privacidade.md). **See what was sent**, on the Your building card, shows the
 exact JSON of the last upload, with its size in bytes and the world's reply.
 
@@ -887,8 +887,8 @@ How the section looks, in demo mode (`?mock=1&world=logged_out`, `waiting` or `a
 
 ```
  ~/.claude*/sessions/<pid>.json ─────────────────┐
- ~/.claude*/projects/<projeto>/<sessão>.jsonl ───┼──▶ servidor Node ──▶ modelo do escritório ──▶ SSE ──▶ navegador
- .../<sessão>/subagents/**/agent-*.jsonl ────────┘    (polling de 1 s)                                 (canvas + interface)
+ ~/.claude*/projects/<project>/<session>.jsonl ──┼──▶ Node server ──▶ office model ──▶ SSE ──▶ browser
+ .../<session>/subagents/**/agent-*.jsonl ───────┘    (1 s polling)                                 (canvas + interface)
 ```
 
 - **Who's in the office:** while a session is open, Claude Code keeps `sessions/<pid>.json` with the
@@ -902,7 +902,7 @@ How the section looks, in demo mode (`?mock=1&world=logged_out`, `waiting` or `a
 - **What each one is doing:** the server follows the end of the transcripts (`.jsonl`) of the open sessions and turns
   each tool call into an activity, with an icon, in the server's language (see [Languages](#languages)). Tasks, title, model and
   stats come from there too.
-- **Subagents:** the transcripts in `<sessão>/subagents/` (including those from workflows) become characters linked to the
+- **Subagents:** the transcripts in `<session>/subagents/` (including those from workflows) become characters linked to the
   agent that called them.
 - **GitHub:** PRs, pushes, CI and releases come from the same transcript lines (the command and its output, or the
   `gitOperation` that Claude Code itself records); nothing is queried on GitHub.
@@ -913,11 +913,11 @@ How the section looks, in demo mode (`?mock=1&world=logged_out`, `waiting` or `a
 <summary><b>Code structure and API</b></summary>
 
 ```
-shared/   protocolo (types.ts), atividades em PT-BR, nomes, simulador de demonstração
-server/   servidor HTTP + SSE: contas e uso, leitura das sessões e transcripts, modelo do escritório
-client/   Vite: src/art (pixel art procedural), src/world (o escritório no canvas), src/ui (interface)
-scripts/  build do servidor, docker-up, instaladores (mod, tap de statusline e hook de permissão) e screenshots
-mod/      o mod do Habblaud e os plugins de permissões e de mensagens (plugins do Claude Code; marketplace em .claude-plugin/)
+shared/   protocol (types.ts), PT-BR activities, names, demo simulator
+server/   HTTP + SSE server: accounts and usage, session and transcript reading, office model
+client/   Vite: src/art (procedural pixel art), src/world (the office on canvas), src/ui (interface)
+scripts/  server build, docker-up, installers (mod, statusline tap and permission hook) and screenshots
+mod/      the Habblaud mod and the permissions and messages plugins (Claude Code plugins; marketplace in .claude-plugin/)
 ```
 
 | Route | Description |
@@ -984,12 +984,12 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   about your sessions; GitHub only sees your IP and the version in use, which goes in the `User-Agent`.
   `HABBLAUD_UPDATE_CHECK=0` turns off the request.
   [Habblaud World](#habblaud-world) (on by default) only sends something to the world server after you create an
-  account and sign in, and only what is listed in [what leaves your computer](docs/world/privacidade.md) (in Portuguese);
+  account and sign in, and only what is listed in [what leaves your computer](docs/world/privacidade.md);
   `HABBLAUD_WORLD=0` turns it all off.
   So is the [phone with login](#phone-with-login-and-https-approving-requests), which only exists after `npm run remote:setup`.
 - **No credentials:** Habblaud doesn't read passwords or access tokens. From each account's `.claude.json` it only uses the
   email, the organization and the `/usage` cache; live usage comes from the mod (or the statusline tap).
-- **Masked secrets:** tokens and passwords in known formats (`Bearer`, `-u usuário:senha`, `TOKEN=`, `sk-…`,
+- **Masked secrets:** tokens and passwords in known formats (`Bearer`, `-u user:password`, `TOKEN=`, `sk-…`,
   `ghp_…`, `AKIA…` keys, JWTs, passwords in URLs) become `***` before they reach the browser.
 - **Protected against malicious sites:** the server refuses addresses that aren't `localhost`/IP (DNS rebinding) and
   `POST` requests coming from other origins (CSRF), and doesn't let the page be embedded in other sites.
@@ -1099,10 +1099,10 @@ HABBLAUD_DATA_DIR=/tmp/habblaud-demo HABBLAUD_TIMELINE=0 HABBLAUD_CLAUDE_DIRS=/t
 `HABBLAUD_TIMELINE=0` avoids writing to that folder; with recording on, days older than 7 days are deleted.
 
 **Publishing a version:** every version has its own section in [`CHANGELOG.md`](CHANGELOG.md), with what went in. While
-working, note the changes under "Não lançado" (Unreleased). To release:
+working, note the changes under "Unreleased". To release:
 
 1. Bump the number with `npm version minor --no-git-tag-version` (or `patch`, for a bug-fix-only version).
-2. Replace "Não lançado" with the version and the date (`## [0.3.0] - AAAA-MM-DD`), leave an empty "Não lançado" above it and
+2. Replace "Unreleased" with the version and the date (`## [0.3.0] - YYYY-MM-DD`), leave an empty "Unreleased" above it and
    update the links at the end. `npm test` fails if the `package.json` version doesn't have a section.
 3. Merge into `main` and run `npm run release` (it needs an authenticated [`gh`](https://cli.github.com/); `-- --dry-run`
    only shows the notes). The script creates the `v0.3.0` tag and the release with the section's text. From then on, Habblaud

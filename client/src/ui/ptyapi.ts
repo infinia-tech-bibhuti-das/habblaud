@@ -1,15 +1,14 @@
 // Chamadas à API do terminal interativo (server/http/pty.ts). Erros viram Error com a mensagem do servidor.
-import { isDemoId } from '../../../shared/timeline';
 import type { AgentInfo, PtyInfo } from '../../../shared/types';
 import { providerOf } from './provider';
 import { tr } from '../../../shared/i18n';
 
 /**
  * Dá para encerrar ou assumir este agente pelo escritório? Só o agente principal de uma sessão do Claude Code: o
- * Codex não tem registro de sessões nem `--resume` aqui, e os agentes do demo não existem de verdade.
+ * Codex não tem registro de sessões nem `--resume` aqui.
  */
 export function ptyControllable(a: Pick<AgentInfo, 'id' | 'kind' | 'provider'> | null | undefined): boolean {
-  return !!a && a.kind === 'main' && providerOf(a) === 'claude' && !isDemoId(a.id);
+  return !!a && a.kind === 'main' && providerOf(a) === 'claude';
 }
 
 export async function postPty<T = unknown>(url: string, body: unknown): Promise<T | undefined> {

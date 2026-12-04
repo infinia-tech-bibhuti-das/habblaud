@@ -798,7 +798,7 @@ lui-même (jamais par le port du téléphone) ; le compte reste ici seulement, d
 salle ouverte (avec un code aléatoire qui change chaque jour) et, pour chaque agent, principal ou sous-agent, l'outil,
 le statut, l'apparence, un nom tiré au sort et la tranche de tâches terminées dans la journée. Chemins, noms de
 projets, titres, commandes, messages, code, coût, modèle, branche et votre compte Claude ne sortent jamais. La liste
-complète, champ par champ (en portugais) : [docs/world/privacidade.md](docs/world/privacidade.md). **Voir ce qui a été
+complète, champ par champ (en anglais) : [docs/world/privacidade.md](docs/world/privacidade.md). **Voir ce qui a été
 envoyé**, sur la carte Votre immeuble, montre le JSON exact du dernier envoi, avec sa taille en octets et la réponse du
 monde.
 

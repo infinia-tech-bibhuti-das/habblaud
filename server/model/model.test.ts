@@ -444,25 +444,6 @@ describe('Office', () => {
     expect(snap.rooms).toEqual([]);
   });
 
-  it('demo misturado: salas no mesmo alocador, contas próprias e liga/desliga', () => {
-    const { office, now } = makeOffice();
-    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/real', role: 'x', startedAt: now(), status: 'idle' });
-    office.setDemo(true);
-    const snap = office.commit().snapshot;
-    expect(snap.meta.demo).toBe(true);
-    const slots = snap.rooms.map((r) => r.slot);
-    expect(new Set(slots).size).toBe(slots.length);
-    expect(snap.rooms.find((r) => r.id === '/p/real')!.slot).toBe(0);
-    expect(snap.agents.some((a) => a.id.startsWith('demo:'))).toBe(true);
-    expect(snap.accounts.map((a) => a.short)).toEqual(['C', 'X', 'Y', 'Z']);
-    const demoAgent = snap.agents.find((a) => a.id.startsWith('demo:'))!;
-    expect(office.detail(demoAgent.id)?.agent.id).toBe(demoAgent.id);
-    office.setDemo(false);
-    const off = office.commit().snapshot;
-    expect(off.meta.demo).toBe(false);
-    expect(off.agents.map((a) => a.id)).toEqual(['acc:1']);
-  });
-
   it('meta.terminal: só com o terminal ligado', () => {
     expect(makeOffice().office.commit().snapshot.meta.terminal).toBe(false);
     const deps = { names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined };
@@ -485,16 +466,11 @@ describe('Office', () => {
     // Quem encerrou a sessão não recebe, mesmo que o registro ainda não tenha notado.
     office.closeMain('acc:1');
     expect(office.commit().snapshot.agents.filter((a) => a.canMessage)).toEqual([]);
-    // Sem o registro (recurso desligado): meta.messages falso e os principais do demo também não recebem.
+    // Sem o registro (recurso desligado): meta.messages falso.
     const off = new Office(deps);
-    off.setDemo(true);
     const offSnap = off.commit().snapshot;
     expect(offSnap.meta.messages).toBe(false);
     expect(offSnap.agents.some((a) => a.canMessage)).toBe(false);
-    const on = new Office({ ...deps, messages: () => new Set() });
-    on.setDemo(true);
-    expect(on.commit().snapshot.agents.filter((a) => a.canMessage).every((a) => a.kind === 'main' && a.id.startsWith('demo:'))).toBe(true);
-    expect(on.commit().snapshot.agents.some((a) => a.canMessage)).toBe(true);
   });
 });
 
@@ -565,9 +541,6 @@ describe('Office: personagem do projeto', () => {
     advance(OFFLINE_GRACE_MS + 1);
     office.tick();
     expect(office.setCharacter('acc:1', { name: 'zé', seed: 1, parts: {} })).toEqual({ result: 'conflict', message: 'Zé já é o personagem de web' });
-    office.setDemo(true);
-    const demo = office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:'))!;
-    expect(office.setCharacter('acc:1', { name: demo.name, seed: 1, parts: {} })).toMatchObject({ result: 'conflict' });
   });
 
   it('conflito também entre formas Unicode: "Júlia" em NFD é a mesma que a NFC reservada para outra sala', () => {
@@ -584,13 +557,11 @@ describe('Office: personagem do projeto', () => {
     });
   });
 
-  it('subagente, demo, quem está saindo e id desconhecido: not-found', () => {
+  it('subagente, quem está saindo e id desconhecido: not-found', () => {
     const { office, now } = makeOffice();
     office.addMain(main('acc:1', 's1', '/p/api', now()));
     office.addSub({ id: 's1:sub', parentId: 'acc:1', sessionId: 's1', role: 'Explore', background: false, startedAt: now() });
-    office.setDemo(true);
-    const demo = office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:'))!;
-    for (const id of ['s1:sub', demo.id, 'nao-existe']) {
+    for (const id of ['s1:sub', 'nao-existe']) {
       expect(office.setCharacter(id, { name: 'Zé', seed: 1, parts: {} })).toEqual({ result: 'not-found' });
       expect(office.resetCharacter(id)).toBe('not-found');
     }

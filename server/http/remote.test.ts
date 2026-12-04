@@ -333,8 +333,6 @@ describe('porta remota', () => {
     expect((await request(s.remoteBase, '/api/permissions/p1', { headers })).status).toBe(200);
     expect((await request(s.remoteBase, '/api/permissions/p1/decision', { method: 'POST', body: { behavior: 'allow' }, headers })).status).toBe(200);
     expect(JSON.parse((await request(s.remoteBase, '/api/health', { headers })).body).pty).toBe(false);
-    // O modo demonstração vale para todo mundo: o celular não liga nem desliga.
-    expect((await request(s.remoteBase, '/api/demo', { method: 'POST', body: { enabled: true }, headers })).status).toBe(403);
     // Na porta local, o hook e o terminal interativo seguem como antes.
     expect((await request(s.localBase, '/api/permissions', { method: 'POST', body: {} })).status).toBe(200);
     expect((await request(s.localBase, '/api/pty')).status).toBe(200);

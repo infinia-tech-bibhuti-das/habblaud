@@ -31,7 +31,7 @@ interface MessageServer {
 }
 
 /** Office + Hub + rotas de verdade numa porta livre do 127.0.0.1, com um agente principal na sessão "sess-1". */
-async function serveMessages(opts: { enabled?: boolean; demo?: boolean; registry?: Partial<MessageRegistryOptions> } = {}): Promise<MessageServer> {
+async function serveMessages(opts: { enabled?: boolean; registry?: Partial<MessageRegistryOptions> } = {}): Promise<MessageServer> {
   const tmp = tempDir();
   const enabled = opts.enabled ?? true;
   const late: { registry?: MessageRegistry } = {};
@@ -49,8 +49,6 @@ async function serveMessages(opts: { enabled?: boolean; demo?: boolean; registry
   const registry = enabled
     ? new MessageRegistry({
         office,
-        demoAgent: (id) => office.demoAgent(id),
-        demoDeliver: (id, text) => office.deliverDemoMessage(id, text),
         tickMs: 20,
         ...opts.registry,
       })
@@ -76,7 +74,6 @@ async function serveMessages(opts: { enabled?: boolean; demo?: boolean; registry
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const port = (server.address() as AddressInfo).port;
   office.addMain({ id: MAIN, account: 'acc', sessionId: SESSION, cwd: '/p/loja', role: 'Agente principal', startedAt: Date.now(), status: 'idle' });
-  if (opts.demo) office.setDemo(true);
   return {
     base: `http://127.0.0.1:${port}`,
     office,
@@ -251,25 +248,5 @@ describe('rotas', () => {
     expect((await snapshot(srv)).agents.find((a) => a.id === MAIN)?.canMessage).toBeUndefined();
     expect((await request(srv.base, `/api/messages/${encodeURIComponent(msg.id)}`)).json).toMatchObject({ status: 'failed', error: expect.stringMatching(/não buscou/) });
     expect((await post(srv, '/api/messages', { agentId: MAIN, text: 'oi' })).status).toBe(409);
-  });
-
-  it('demo: a mensagem a um agente fictício é entregue sem passar por sessão nenhuma', async () => {
-    srv = await serveMessages({ demo: true, registry: { demoDeliveryMs: 50 } });
-    const demo = (await snapshot(srv)).agents.find((a) => a.id.startsWith('demo:') && a.kind === 'main' && a.status !== 'offline')!;
-    expect(demo.canMessage).toBe(true);
-    const created = await post(srv, '/api/messages', { agentId: demo.id, text: 'oi, demo' });
-    expect(created.status).toBe(201);
-    const msg = created.json as OutboxMessage;
-    expect((await post(srv, '/api/mod/inbox', { session: demo.sessionId })).json).toEqual({ messages: [] });
-    await sleep(150);
-    expect((await request(srv.base, `/api/messages/${encodeURIComponent(msg.id)}`)).json).toMatchObject({ status: 'delivered' });
-    srv.office.tick();
-    const after = (await snapshot(srv)).agents.find((a) => a.id === demo.id)!;
-    expect(after.recent.some((a) => a.text === 'Mensagem pelo Habblaud' && a.detail === 'oi, demo')).toBe(true);
-  });
-
-  it('demo com o recurso desligado: os agentes fictícios também não recebem', async () => {
-    srv = await serveMessages({ enabled: false, demo: true });
-    expect((await snapshot(srv)).agents.filter((a) => a.canMessage)).toEqual([]);
   });
 });

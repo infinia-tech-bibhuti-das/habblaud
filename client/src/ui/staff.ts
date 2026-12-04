@@ -154,7 +154,7 @@ export class StaffBar {
   render(): void {
     const a = access();
     const store = this.ctx.store;
-    const off = !!store.mock || !!store.replaying;
+    const off = !!store.replaying;
     const noOn = !(a.spawn || a.opencodeSpawn) || off;
     const noOff = !a.opencodeSpawn || off;
     setHidden(this.onboardBtn, noOn);

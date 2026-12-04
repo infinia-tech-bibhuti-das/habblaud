@@ -1,4 +1,4 @@
-// Mensagens pelo escritório (POST /api/messages): o que o servidor, o demo e a página têm em comum.
+// Mensagens pelo escritório (POST /api/messages): o que o servidor e a página têm em comum.
 // Código puro: sem APIs de Node nem de DOM.
 import { maskSecrets, truncate, type ActivityDescription } from './activity';
 import { tr } from './i18n';

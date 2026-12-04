@@ -7,12 +7,10 @@
 // Claude Code por padrão): ao conectar, lê o fim do transcript (≈4 MB, últimas 500 entradas) e manda `init`;
 // depois, polling de ~400 ms manda `append` com o que for novo.
 // Transcript truncado/substituído (ou trocado por /clear no mesmo processo) = parser novo e `init` de
-// novo. Agentes do demo não têm transcript: a conversa fictícia sai de demoTerminalEntries a cada ~500 ms.
-// Sessões do histórico (GET /api/sessions/:conta/:sessionId/terminal, http/sessions.ts) usam o mesmo
+// novo. Sessões do histórico (GET /api/sessions/:conta/:sessionId/terminal, http/sessions.ts) usam o mesmo
 // leitor sobre o transcript já validado pela rota, com polling mais espaçado (~2 s).
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { demoTerminalEntries } from '../../shared/demo/terminal';
-import type { Activity, AgentInfo, TerminalEntry, TerminalInit } from '../../shared/types';
+import type { TerminalEntry, TerminalInit } from '../../shared/types';
 import { errMsg, log } from '../log';
 import type { Office } from '../model/office';
 import { FileTail } from '../sources/tail';
@@ -28,7 +26,6 @@ export const INIT_TAIL_BYTES = 4 * 1024 * 1024;
 /** Entradas mandadas no `init` (as mais recentes). */
 export const INIT_ENTRIES = 500;
 export const POLL_MS = 400;
-export const DEMO_POLL_MS = 500;
 /** Sessão do histórico: quase sempre encerrada (o polling só pega uma retomada com /resume). */
 export const SESSION_POLL_MS = 2_000;
 const PING_MS = 15_000;
@@ -37,8 +34,6 @@ const MAX_BUFFERED = 8 * 1024 * 1024;
 /** Leituras (de até 8 MB cada) por ciclo de polling: o resto fica para o próximo. */
 const READS_PER_POLL = 4;
 const MAX_INIT_READS = 64;
-/** Prefixo dos ids dos agentes de demonstração (ver Office.setDemo). */
-const DEMO_PREFIX = 'demo:';
 
 export interface TerminalOptions {
   office: Office;
@@ -51,13 +46,10 @@ export interface TerminalOptions {
   parserFor?: (agentId: string) => TerminalParser | undefined;
   /** Fábrica do parser padrão (testes); padrão: createTerminalParser (o do Claude Code). */
   createParser?: () => TerminalParser;
-  /** Conversa fictícia dos agentes do demo (testes); padrão: demoTerminalEntries. */
-  demoEntries?: (agent: AgentInfo, history: Activity[]) => TerminalEntry[];
   maxStreams?: number;
   initTailBytes?: number;
   initEntries?: number;
   pollMs?: number;
-  demoPollMs?: number;
   sessionPollMs?: number;
   pingMs?: number;
 }
@@ -151,38 +143,6 @@ class TranscriptSource implements ConversationSource {
   }
 }
 
-/** Agente do demo: conversa fictícia montada do título e das atividades simuladas. */
-class DemoSource implements ConversationSource {
-  /** Ids da última lista gerada (o que o cliente já tem). */
-  private sent = new Set<string>();
-
-  constructor(
-    private readonly agentId: string,
-    private readonly o: { office: Office; demoEntries: NonNullable<TerminalOptions['demoEntries']>; initEntries: number },
-    readonly intervalMs: number,
-  ) {}
-
-  private list(): TerminalEntry[] | undefined {
-    const d = this.o.office.detail(this.agentId);
-    return d ? this.o.demoEntries(d.agent, d.history) : undefined;
-  }
-
-  load(): TerminalInit {
-    const all = this.list() ?? [];
-    this.sent = new Set(all.map((e) => e.id));
-    const entries = all.slice(-this.o.initEntries);
-    return { agentId: this.agentId, entries, truncated: entries.length < all.length };
-  }
-
-  poll(): PollResult {
-    const all = this.list();
-    if (!all) return { stop: true };
-    const fresh = all.filter((e) => !this.sent.has(e.id));
-    this.sent = new Set(all.map((e) => e.id));
-    return { append: fresh };
-  }
-}
-
 interface Stream {
   res: ServerResponse;
   timer: ReturnType<typeof setInterval> | null;
@@ -192,23 +152,19 @@ export class TerminalStreams {
   private streams = new Set<Stream>();
   private pinger: ReturnType<typeof setInterval> | null = null;
   private readonly createParser: () => TerminalParser;
-  private readonly demoEntries: NonNullable<TerminalOptions['demoEntries']>;
   private readonly maxStreams: number;
   private readonly initTailBytes: number;
   private readonly initEntries: number;
   private readonly pollMs: number;
-  private readonly demoPollMs: number;
   private readonly sessionPollMs: number;
   private readonly pingMs: number;
 
   constructor(private readonly opts: TerminalOptions) {
     this.createParser = opts.createParser ?? createTerminalParser;
-    this.demoEntries = opts.demoEntries ?? demoTerminalEntries;
     this.maxStreams = opts.maxStreams ?? MAX_STREAMS;
     this.initTailBytes = opts.initTailBytes ?? INIT_TAIL_BYTES;
     this.initEntries = opts.initEntries ?? INIT_ENTRIES;
     this.pollMs = opts.pollMs ?? POLL_MS;
-    this.demoPollMs = opts.demoPollMs ?? DEMO_POLL_MS;
     this.sessionPollMs = opts.sessionPollMs ?? SESSION_POLL_MS;
     this.pingMs = opts.pingMs ?? PING_MS;
   }
@@ -294,10 +250,6 @@ export class TerminalStreams {
       const o = { transcriptPathOf: this.opts.transcriptPathOf, createParser, initTailBytes: this.initTailBytes, initEntries: this.initEntries };
       return new TranscriptSource(agentId, path, o, this.pollMs);
     }
-    // Os agentes do demo não estão entre os reais do Office, mas office.detail os encontra.
-    if (agentId.startsWith(DEMO_PREFIX) && office.detail(agentId)) {
-      return new DemoSource(agentId, { office, demoEntries: this.demoEntries, initEntries: this.initEntries }, this.demoPollMs);
-    }
     return tr('agente não encontrado');
   }
 
@@ -312,7 +264,7 @@ export class TerminalStreams {
     }
     if (r.init) this.write(s, frame('init', r.init));
     if (r.append?.length) this.write(s, frame('append', r.append));
-    // O agente sumiu (demo desligado ou sessão simulada encerrada): o stream fica aberto só com pings.
+    // O agente sumiu (sessão simulada encerrada): o stream fica aberto só com pings.
     if (r.stop && s.timer) {
       clearInterval(s.timer);
       s.timer = null;

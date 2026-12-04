@@ -1,7 +1,7 @@
 // Botão Mundo na barra do topo: troca o escritório pela cidade do Habblaud World e volta (botão Escritório ou Esc).
-// Só aparece com a cena disponível: `meta.world.scene.available` do servidor local (no modo demonstração, com a
-// conta liberada), pela página do próprio computador (nunca pela porta do celular) e nunca no timelapse. A cena em si é montada por app.ts (CitySceneHost); aqui fica o botão, o
-// estado "na cidade" da interface (classe `is-city` no #ui) e a ida e volta.
+// Só aparece com a cena disponível: `meta.world.scene.available` do servidor local, pela página do próprio computador
+// (nunca pela porta do celular) e nunca no timelapse. A cena em si é montada por app.ts (CitySceneHost); aqui fica o
+// botão, o estado "na cidade" da interface (classe `is-city` no #ui) e a ida e volta.
 import { tr } from '../../../../shared/i18n';
 import type { WorldSource } from '../../net/world';
 import type { Selection } from '../../world/api';
@@ -27,7 +27,7 @@ export interface CitySceneHost {
 
 /**
  * A cena Mundo está disponível? `meta.world.scene.available` (do servidor local: conta liberada, personagem criado, a
- * trava do terminal e sem banimento nem suspensão; no modo demonstração, o do FakeWorldApi; sem o campo, não) e a
+ * trava do terminal e sem banimento nem suspensão; sem o campo, não) e a
  * página aberta pelo próprio computador: o snapshot também vai ao celular, mas as rotas da cena não (como a seção do
  * World e o selo da barra).
  */
@@ -41,7 +41,6 @@ export class SceneSwitch implements UiComponent {
   private readonly icon: HTMLElement;
   private readonly label: HTMLElement;
   private busy = false;
-  private autoOpen: boolean;
 
   constructor(
     private readonly ctx: UiContext,
@@ -52,8 +51,6 @@ export class SceneSwitch implements UiComponent {
     this.icon = h('span', { class: 'ui-scene-btn__icon', attrs: { 'aria-hidden': 'true' } });
     this.label = h('span', { class: 'ui-scene-btn__label' });
     this.button = h('button', { class: 'ui-scene-btn', type: 'button', hidden: true, on: { click: () => void this.toggle() } }, this.icon, this.label);
-    // ?scene=city: abre direto na cidade (capturas do modo demonstração)
-    this.autoOpen = typeof location !== 'undefined' && new URLSearchParams(location.search).get('scene') === 'city';
   }
 
   get inCity(): boolean {
@@ -119,9 +116,5 @@ export class SceneSwitch implements UiComponent {
     setAttr(this.button, 'aria-label', title);
     setAttr(this.button, 'aria-pressed', String(city));
     this.button.classList.toggle('is-city', city);
-    if (this.autoOpen && ok) {
-      this.autoOpen = false;
-      void this.open();
-    }
   }
 }

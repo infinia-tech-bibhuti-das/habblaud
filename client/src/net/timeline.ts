@@ -72,18 +72,9 @@ const PEAKS = 4;
 /** Distância mínima entre dois picos: 1/8 do período gravado, entre 10 min e 1 h. */
 const peakSpacing = (span: number) => Math.min(60 * 60_000, Math.max(10 * 60_000, span / 8));
 
-export interface ReplayView {
-  /** Mostrar os agentes do modo demonstração. */
-  includeDemo: boolean;
-}
-
-const visible = (demo: boolean | undefined, view: ReplayView) => view.includeDemo || !demo;
-
 export class TimelineReplay {
   readonly from: number;
   readonly to: number;
-  readonly hasDemo: boolean;
-  readonly hasReal: boolean;
   /** Índices dos keyframes em `records`. */
   private readonly keys: number[] = [];
   private frame: TimelineFrame = emptyFrame();
@@ -94,24 +85,15 @@ export class TimelineReplay {
   private recent = new Map<string, Activity[]>();
   private rev = 0;
   private readonly createdAt = Date.now();
-  private bucketCache = new Map<boolean, TimelineBucket[]>();
+  private bucketCache: TimelineBucket[] | null = null;
 
   constructor(
     readonly day: string,
     readonly records: TimelineRecord[],
   ) {
-    let demo = false;
-    let real = false;
     records.forEach((r, i) => {
-      if (r.t === 'k') {
-        this.keys.push(i);
-        for (const a of r.agents) a.demo ? (demo = true) : (real = true);
-      } else if (r.t === 'd') {
-        for (const [, p] of r.agents ?? []) if (p && typeof p.id === 'string') p.demo ? (demo = true) : (real = true);
-      }
+      if (r.t === 'k') this.keys.push(i);
     });
-    this.hasDemo = demo;
-    this.hasReal = real;
     this.from = records[0]?.at ?? 0;
     this.to = records[records.length - 1]?.at ?? this.from;
   }
@@ -164,13 +146,11 @@ export class TimelineReplay {
   }
 
   /** Snapshot do instante `t` (chame moveTo(t) antes), como se viesse do servidor. */
-  snapshot(t: number, view: ReplayView): OfficeSnapshot {
+  snapshot(t: number): OfficeSnapshot {
     const off = this.isOff(t);
-    const agents = off
-      ? []
-      : [...this.frame.agents.values()].filter((a) => visible(a.demo, view)).map((a) => toAgentInfo(a, this.recent.get(a.id) ?? []));
-    const rooms = off ? [] : [...this.frame.rooms.values()].filter((r) => visible(r.demo, view)).map(toRoomInfo);
-    const accounts = [...this.frame.accounts.values()].filter((a) => visible(a.demo, view)).map((a) => toAccountInfo(a, t));
+    const agents = off ? [] : [...this.frame.agents.values()].map((a) => toAgentInfo(a, this.recent.get(a.id) ?? []));
+    const rooms = off ? [] : [...this.frame.rooms.values()].map(toRoomInfo);
+    const accounts = [...this.frame.accounts.values()].map((a) => toAccountInfo(a, t));
     return {
       rev: ++this.rev,
       serverTime: t,
@@ -178,7 +158,6 @@ export class TimelineReplay {
       agents,
       accounts,
       meta: {
-        demo: agents.some((a) => this.frame.agents.get(a.id)?.demo),
         sources: [],
         startedAt: this.createdAt,
         version: 'timelapse',
@@ -189,9 +168,8 @@ export class TimelineReplay {
   }
 
   /** Agentes presentes, trabalhando e esperando, minuto a minuto (para o gráfico da linha do tempo). */
-  buckets(view: ReplayView): TimelineBucket[] {
-    const hit = this.bucketCache.get(view.includeDemo);
-    if (hit) return hit;
+  buckets(): TimelineBucket[] {
+    if (this.bucketCache) return this.bucketCache;
     const out: TimelineBucket[] = [];
     if (this.empty) return out;
     const base = Math.floor(this.from / BUCKET_MS) * BUCKET_MS;
@@ -225,17 +203,17 @@ export class TimelineReplay {
         applyChanges(frame, r);
         ended = false;
       } else ended = true;
-      counts = ended ? { present: 0, working: 0, waiting: 0 } : count(frame, view);
+      counts = ended ? { present: 0, working: 0, waiting: 0 } : count(frame);
       lastAt = r.at;
       fill(r.at, r.at, counts);
     }
-    this.bucketCache.set(view.includeDemo, out);
+    this.bucketCache = out;
     return out;
   }
 
   /** Momentos de pico (mais agentes trabalhando ao mesmo tempo), espaçados, em ordem cronológica. */
-  peaks(view: ReplayView): TimelinePeak[] {
-    const ranked = this.buckets(view)
+  peaks(): TimelinePeak[] {
+    const ranked = this.buckets()
       .filter((b) => b.working > 0)
       .sort((a, b) => b.working - a.working || b.present - a.present || a.at - b.at);
     const out: TimelinePeak[] = [];
@@ -306,12 +284,12 @@ export class TimelineReplay {
   }
 }
 
-function count(frame: TimelineFrame, view: ReplayView): { present: number; working: number; waiting: number } {
+function count(frame: TimelineFrame): { present: number; working: number; waiting: number } {
   let present = 0;
   let working = 0;
   let waiting = 0;
   for (const a of frame.agents.values()) {
-    if (!visible(a.demo, view) || a.status === 'offline' || a.status === 'done') continue;
+    if (a.status === 'offline' || a.status === 'done') continue;
     present++;
     if (a.status === 'working') working++;
     else if (a.status === 'waiting') waiting++;

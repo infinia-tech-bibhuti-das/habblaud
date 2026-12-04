@@ -19,7 +19,7 @@ export const CODEX_BRIDGE_HINT = tr('Para mandar mensagens ao Codex: com o Habbl
 export type ComposerMode = { kind: 'ready' } | { kind: 'hint'; text: string } | { kind: 'off'; text: string };
 
 export interface ComposerEnv {
-  /** Recurso ligado no servidor (OfficeSnapshot.meta.messages; no ?mock=1, sempre). */
+  /** Recurso ligado no servidor (OfficeSnapshot.meta.messages). */
   enabled: boolean;
   /** Página aberta pelo próprio computador (o servidor só aceita mensagens assim). */
   local: boolean;

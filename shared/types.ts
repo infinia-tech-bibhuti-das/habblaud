@@ -339,7 +339,6 @@ export interface OfficeSnapshot {
   /** Contas do Claude detectadas (com uso de 5h/semanal quando disponível). */
   accounts: AccountInfo[];
   meta: {
-    demo: boolean;
     sources: SourceInfo[];
     startedAt: number;
     version: string;
@@ -443,9 +442,9 @@ export interface AgentDetail {
 
 /**
  * Resposta de GET /api/mod/summary: o mínimo que o mod do Claude Code (mod/habblaud) precisa para a linha
- * "precisa de você" embaixo do prompt e para o comando /habblaud. Só agentes reais (o demo fica de fora)
- * e presentes (sem quem já encerrou ou entregou); com `?session=` (e `?account=`), sem a própria sessão
- * de quem pergunta: o agente principal dela e os subagentes.
+ * "precisa de você" embaixo do prompt e para o comando /habblaud. Só agentes reais e presentes (sem quem já
+ * encerrou ou entregou); com `?session=` (e `?account=`), sem a própria sessão de quem pergunta: o agente
+ * principal dela e os subagentes.
  */
 export interface ModSummary {
   /** Versão do Habblaud em uso. */
@@ -626,7 +625,7 @@ export interface PermissionSuggestionInfo {
  * (mod/habblaud-permissoes/hooks/permission-hook.mjs) o registra e fica esperando a decisão. Só existe com bind local (a mesma
  * trava do terminal) e com alguma página do Habblaud aberta.
  * No snapshot vai sem `input` (os argumentos completos só saem por GET /api/permissions/:id, com acesso
- * local); os pedidos fictícios do demo já vêm com ele.
+ * local).
  */
 export interface PermissionRequestInfo {
   id: string;
