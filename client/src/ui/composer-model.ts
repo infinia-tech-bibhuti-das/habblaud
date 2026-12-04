@@ -19,7 +19,7 @@ export const CODEX_BRIDGE_HINT = tr('Para mandar mensagens ao Codex: com o Habbl
 export type ComposerMode = { kind: 'ready' } | { kind: 'hint'; text: string } | { kind: 'off'; text: string };
 
 export interface ComposerEnv {
-  /** Recurso ligado no servidor (OfficeSnapshot.meta.messages; no ?mock=1, sempre). */
+  /** Recurso ligado no servidor (OfficeSnapshot.meta.messages). */
   enabled: boolean;
   /** Página aberta pelo próprio computador (o servidor só aceita mensagens assim). */
   local: boolean;
@@ -32,9 +32,10 @@ export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): Co
   if (agent?.kind === 'sub') return { kind: 'off', text: tr('Subagentes não recebem mensagens: escreva para o agente principal') };
   if (!agent || agent.status === 'offline' || agent.status === 'done') return { kind: 'off', text: tr('Sessão encerrada') };
   const codex = agent.provider === 'codex';
-  if (!env.enabled) return { kind: 'off', text: codex ? tr('Para responder, use o Codex') : tr('Para responder, use o terminal do Claude Code') };
+  const infiniacode = agent.provider === 'opencode';
+  if (!env.enabled) return { kind: 'off', text: infiniacode ? tr('Para responder, use a janela do infiniacode') : codex ? tr('Para responder, use o Codex') : tr('Para responder, use o terminal do Claude Code') };
   if (!env.local) return { kind: 'off', text: tr('Para mandar mensagens por aqui, abra o Habblaud por http://localhost (ou 127.0.0.1)') };
-  if (!agent.canMessage) return { kind: 'hint', text: codex ? CODEX_BRIDGE_HINT : PLUGIN_HINT };
+  if (!agent.canMessage) return { kind: 'hint', text: infiniacode ? tr('Serviço do infiniacode não encontrado: abra o infiniacode (ou rode opencode service start)') : codex ? CODEX_BRIDGE_HINT : PLUGIN_HINT };
   return { kind: 'ready' };
 }
 

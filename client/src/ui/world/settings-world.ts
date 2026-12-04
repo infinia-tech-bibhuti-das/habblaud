@@ -15,7 +15,6 @@ import type { Appearance } from '../../art/api';
 import { access } from '../../net/access';
 import {
   buildingFromMeta,
-  FAKE_CODE,
   type WorldClient,
   type WorldDevice,
   type WorldErrorCode,
@@ -244,10 +243,10 @@ function visibilityText(key: VisibilitySwitch): { label: string; hint: string } 
   }
 }
 
-/** As travas da seção nesta página (celular, endereço local, trava do terminal, modo demonstração). */
+/** As travas da seção nesta página (celular, endereço local, trava do terminal). */
 export function worldGate(ctx: UiContext, src: WorldSource): WorldGate {
   const a = access();
-  return { remote: a.remote, local: a.local, terminal: !!ctx.store.liveSnapshot?.meta.terminal, fake: src.fake };
+  return { remote: a.remote, local: a.local, terminal: !!ctx.store.liveSnapshot?.meta.terminal };
 }
 
 /** Tela montada: o elemento e, se precisar, o que atualizar sem refazer (texto, estado dos botões). */
@@ -665,11 +664,6 @@ export class WorldSettingsGroup {
     };
   }
 
-  /** "Demonstração: o código é 123456" (só com o FakeWorldApi). */
-  private demoCodeHint(): HTMLElement | null {
-    return this.src.fake ? para('ui-world__demo', tr('Demonstração: o código é {0}.', [FAKE_CODE])) : null;
-  }
-
   /** Botão "Reenviar código", que espera um pouco depois de usado. */
   private resendButton(form: Form, send: (c: WorldClient) => Promise<WorldResult>): { el: HTMLButtonElement; sync(): void } {
     const btn = h('button', { class: 'ui-btn', type: 'button', text: tr('Reenviar código') });
@@ -715,7 +709,6 @@ export class WorldSettingsGroup {
         screenHead(tr('Confirmar o e-mail'), () => this.go('welcome')),
         para('ui-world__lead', ...rich(tr('Mandamos um código de 6 dígitos para {0}. Ele vale por 10 minutos.'), [h('strong', { class: 'ui-world__email', text: email })])),
         para('ui-set__hint', tr('Não chegou? Confira o spam ou peça outro. Se este e-mail já tinha conta, a mensagem avisa: aí é só entrar com a senha.')),
-        this.demoCodeHint(),
         form.el,
         h('button', { class: 'ui-link-btn', type: 'button', text: tr('Usar outro e-mail'), on: { click: () => this.go('register') } }),
       ),
@@ -767,7 +760,6 @@ export class WorldSettingsGroup {
         { class: 'ui-world__stack' },
         screenHead(tr('Senha nova'), () => this.go('login')),
         para('ui-world__lead', ...rich(tr('Se {0} tiver conta, chegou um código de 6 dígitos. Digite o código e a senha nova.'), [h('strong', { class: 'ui-world__email', text: email })])),
-        this.demoCodeHint(),
         form.el,
       ),
       sync: resend.sync,
@@ -1377,7 +1369,6 @@ export class WorldSettingsGroup {
       const resend = this.resendButton(form, (c) => c.requestAccountDeletion());
       form.el.append(
         para('ui-world__lead', ...rich(tr('Mandamos um código de 6 dígitos para {0}. Digite o código para excluir a conta.'), [h('strong', { class: 'ui-world__email', text: email() })])),
-        this.demoCodeHint() ?? '',
         field.label,
         form.error,
         h('div', { class: 'ui-world__actions' }, form.submit, resend.el, h('button', { class: 'ui-btn', type: 'button', text: tr('Cancelar'), on: { click: () => show(explain()) } })),

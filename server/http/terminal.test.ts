@@ -125,7 +125,7 @@ async function serve(opts: { terminal?: boolean; streams?: Partial<TerminalOptio
   const hub = new Hub(office, { throttleMs: 10 });
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
   const paths = new Map<string, string>();
-  const terminals = new TerminalStreams({ office, transcriptPathOf: (id) => paths.get(id), createParser: fakeParser, pollMs: 20, demoPollMs: 20, ...opts.streams });
+  const terminals = new TerminalStreams({ office, transcriptPathOf: (id) => paths.get(id), createParser: fakeParser, pollMs: 20, ...opts.streams });
   const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal, terminals });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
@@ -482,55 +482,6 @@ describe('terminal: transporte', () => {
       expect(env.office.get(MAIN)?.provider).toBeUndefined();
       sa.close();
       sb.close();
-    } finally {
-      await env.close();
-    }
-  });
-});
-
-// ------------------------------------------------------------------ demo
-
-describe('terminal: agentes do demo', () => {
-  it('conversa fictícia (demoTerminalEntries): init com o id do agente', async () => {
-    const env = await serve();
-    try {
-      env.office.setDemo(true);
-      const demo = env.office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:'))!;
-      const s = await open(env.base, route(demo.id));
-      expect(s.status).toBe(200);
-      await waitFor(() => expect(inits(s)).toHaveLength(1));
-      const init = inits(s)[0];
-      expect(init.agentId).toBe(demo.id);
-      expect(Array.isArray(init.entries)).toBe(true);
-      for (const e of init.entries) expect(typeof e.id).toBe('string');
-      s.close();
-    } finally {
-      await env.close();
-    }
-  });
-
-  it('append só com ids novos; o agente sumiu = para o polling (o stream continua aberto)', async () => {
-    const items = [user('d1'), user('d2')];
-    const env = await serve({ streams: { demoEntries: () => items.slice() } });
-    try {
-      env.office.setDemo(true);
-      const demo = env.office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:'))!;
-      const s = await open(env.base, route(demo.id));
-      await waitFor(() => expect(inits(s)).toHaveLength(1));
-      expect(inits(s)[0]).toEqual({ agentId: demo.id, entries: items, truncated: false });
-      items.push(user('d3'));
-      await waitFor(() => expect(appendIds(s)).toEqual(['d3']));
-      // A janela anda (d1 sai): nada é reenviado.
-      items.shift();
-      items.push(user('d4'));
-      await waitFor(() => expect(appendIds(s)).toEqual(['d3', 'd4']));
-      env.office.setDemo(false);
-      await sleep(80);
-      const detail = vi.spyOn(env.office, 'detail');
-      await sleep(80);
-      expect(detail).not.toHaveBeenCalled();
-      expect(env.terminals.size).toBe(1);
-      s.close();
     } finally {
       await env.close();
     }

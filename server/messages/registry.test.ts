@@ -47,8 +47,6 @@ function setup() {
   office.addMain({ id: OTHER, account: 'acc', sessionId: 'sess-2', cwd: '/p/api', role: 'Agente principal', startedAt: 0, status: 'idle' });
   registry = new MessageRegistry({
     office,
-    demoAgent: (id) => office.demoAgent(id),
-    demoDeliver: (id, text) => office.deliverDemoMessage(id, text),
     now: clock.now,
   });
   return { office, registry, clock };
@@ -295,36 +293,5 @@ describe('MessageRegistry: prazos e limpeza', () => {
     registry.tick();
     expect(registry.get(id)).toBeUndefined();
     expect(registry.size).toBe(0);
-  });
-});
-
-describe('MessageRegistry: demo', () => {
-  it('agente do demo: entrega fictícia em ~1 s com a atividade no agente; nunca sai pela caixa de entrada', () => {
-    const { office, registry, clock } = setup();
-    office.setDemo(true);
-    const demo = office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:') && a.kind === 'main' && a.status !== 'offline')!;
-    expect(demo.canMessage).toBe(true);
-    const id = sent(registry.send({ agentId: demo.id, text: 'oi, demo' }));
-    // Nem a sessão fictícia nem uma real recebem a mensagem do demo.
-    expect(registry.inbox({ session: demo.sessionId })).toEqual([]);
-    expect(registry.inbox({ session: SESSION })).toEqual([]);
-    clock.advance(999);
-    registry.tick();
-    expect(registry.get(id)?.status).toBe('queued');
-    clock.advance(1);
-    registry.tick();
-    expect(registry.get(id)?.status).toBe('delivered');
-    const after = office.commit().snapshot.agents.find((a) => a.id === demo.id)!;
-    expect(after.recent.at(-1)).toMatchObject({ kind: 'communicate', text: 'Mensagem pelo Habblaud', detail: 'oi, demo' });
-  });
-
-  it('demo desligado no meio do caminho: a mensagem falha (o agente saiu)', () => {
-    const { office, registry } = setup();
-    office.setDemo(true);
-    const demo = office.commit().snapshot.agents.find((a) => a.id.startsWith('demo:') && a.kind === 'main' && a.status !== 'offline')!;
-    const id = sent(registry.send({ agentId: demo.id, text: 'oi' }));
-    office.setDemo(false);
-    registry.tick();
-    expect(registry.get(id)).toMatchObject({ status: 'failed', error: ERR_GONE });
   });
 });

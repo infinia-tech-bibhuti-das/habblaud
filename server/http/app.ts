@@ -16,6 +16,7 @@ import { handleStatsRoute } from './stats';
 import type { TerminalStreams } from './terminal';
 import { tr } from '../../shared/i18n';
 import type { SpawnService } from '../spawn/spawn';
+import { type OpencodeControl, prepareOpencodeSpawn } from '../spawn/opencode';
 import { ATTACHMENT_BODY_MAX, parseAttachment, type AttachmentStore } from '../spawn/attachments';
 import type { SpawnFolder } from '../spawn/folders';
 import { AUDIO_BODY_MAX, type DictationService } from '../dictation/dictation';
@@ -65,6 +66,8 @@ export interface ApiDeps {
   codexLive?: CodexLive;
   /** Novo agente pelo escritório (/api/spawn e, para o auxiliar do host, /api/host/spawn/*; server/spawn/spawn.ts). */
   spawn?: SpawnService;
+  /** Start/stop infiniacode sessions (/api/opencode/*; server/spawn/opencode.ts). Local access only, like spawn. */
+  opencodeControl?: OpencodeControl;
   /** Pastas sugeridas no "Novo agente" (GET /api/spawn/folders; spawn/folders.ts): projetos recentes. */
   spawnFolders?: () => Promise<SpawnFolder[]>;
   /** Anexos do "Novo agente" (POST /api/spawn/attachments; spawn/attachments.ts). */
@@ -221,9 +224,8 @@ const MAX_PARENT_HOPS = 16;
 
 /**
  * Resumo para o mod do Claude Code (GET /api/mod/summary, ver ModSummary). `isReal` diz quem é agente de
- * verdade: os do demo vivem só no snapshot (não no Office), então `office.has(id)` os separa sem depender
- * do prefixo "demo:". A própria sessão sai quando vem `session` (e, se vier, `account` também precisa
- * bater): o principal tem o sessionId atual da sessão (troca no /clear) e os subagentes guardam o da
+ * verdade: os que existem no Office. A própria sessão sai quando vem `session` (e, se vier, `account` também
+ * precisa bater): o principal tem o sessionId atual da sessão (troca no /clear) e os subagentes guardam o da
  * sessão que os disparou; por garantia, um subagente também sai quando algum ancestral (parentId) é dela.
  */
 export function modSummary(
@@ -277,13 +279,6 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
   const methodNotAllowed = (res: ServerResponse, allow: string) => {
     res.setHeader('Allow', allow);
     sendJson(res, 405, { error: tr('método não permitido') });
-  };
-
-  const handleDemo = async (req: IncomingMessage, res: ServerResponse) => {
-    const body = (await readJson(req)) as { enabled?: unknown };
-    if (typeof body?.enabled !== 'boolean') throw new HttpError(400, tr('esperado {enabled: boolean}'));
-    office.setDemo(body.enabled);
-    sendJson(res, 200, { ok: true, demo: office.isDemo() });
   };
 
   const handleCharacter = async (req: IncomingMessage, res: ServerResponse, id: string, method: string) => {
@@ -367,7 +362,6 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         sendJson(res, 200, {
           ok: true,
           version: deps.version,
-          demo: office.isDemo(),
           docker: deps.inDocker,
           remote,
           terminal: !!terminals && (!remote || trusted(req, 'terminal')),
@@ -398,6 +392,8 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           messages: !!deps.messages && trusted(req, 'messages'),
           terminal: !!terminals && trusted(req, 'terminal'),
           spawn: !!deps.spawn && trusted(req, 'spawn'),
+          // Only present when infiniacode control exists, so the access shape is unchanged without it.
+          ...(deps.opencodeControl ? { opencodeSpawn: trusted(req, 'spawn') } : {}),
           world: !!deps.world && !!deps.terminal && !remote && isLoopbackHost(req.headers.host),
         };
         sendJson(res, 200, access);
@@ -487,6 +483,52 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
         sendJson(res, 403, { error: denied(req, tr('eventos do Codex só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
       } else handleCodexEvent(req, res, { live: deps.codexLive, entries: () => accounts.entriesOf('codex') }).catch((err) => fail(res, err));
+      return true;
+    }
+    if (path === '/api/opencode/spawn' || path === '/api/opencode/pick-folder' || path === '/api/opencode/commands' || path === '/api/opencode/attachments' || /^\/api\/opencode\/agents\/[^/]+\/stop$/.test(path)) {
+      // Start / stop infiniacode sessions: acts on the machine, so the same lock as spawn (local access only).
+      const ctl = deps.opencodeControl;
+      if (!ctl) sendJson(res, 403, { error: 'infiniacode start/stop is off (no infiniacode service found)' });
+      else if (!trusted(req, 'spawn')) sendJson(res, 403, { error: denied(req, 'infiniacode sessions are only started/stopped from this computer (http://localhost)') });
+      else if (path === '/api/opencode/commands') {
+        if (method !== 'GET') methodNotAllowed(res, 'GET');
+        else
+          ctl.commands(url.searchParams.get('folder') ?? '').then(
+            (r) => (r.ok ? sendJson(res, 200, { commands: r.commands }) : sendJson(res, r.status, { error: r.error })),
+            (err) => fail(res, err),
+          );
+      } else if (method !== 'POST') methodNotAllowed(res, 'POST');
+      else if (path === '/api/opencode/pick-folder')
+        ctl.pickFolder().then((r) => (r.ok ? sendJson(res, 200, { path: r.path }) : sendJson(res, r.status, { error: r.error })), (err) => fail(res, err));
+      else if (path === '/api/opencode/spawn')
+        readJson(req)
+          .then(async (body) => {
+            // Anexos opcionais: gravados em ~/.habblaud/attachments e o pedido leva os caminhos (como no Claude Code).
+            const prepared = prepareOpencodeSpawn(body, deps.attachments);
+            if ('error' in prepared) return sendJson(res, 400, { error: prepared.error });
+            const r = await ctl.start(prepared.body);
+            if (r.ok) sendJson(res, 201, { sessionId: r.sessionId });
+            else sendJson(res, r.status, { error: r.error });
+          })
+          .catch((err) => fail(res, err));
+      else if (path === '/api/opencode/attachments') {
+        const store = deps.attachments;
+        if (method !== 'POST') methodNotAllowed(res, 'POST');
+        else if (!store) sendJson(res, 403, { error: tr('anexos desligados') });
+        else
+          readJson(req, ATTACHMENT_BODY_MAX)
+            .then((body) => {
+              const a = parseAttachment(body);
+              if ('error' in a) return sendJson(res, 400, { error: a.error });
+              const r = store.put(a);
+              if ('error' in r) return sendJson(res, 429, { error: r.error });
+              sendJson(res, 201, { id: r.id, name: a.name, size: a.data.length });
+            })
+            .catch((err) => fail(res, err));
+      } else {
+        const id = decodeURIComponent(path.split('/')[4]);
+        ctl.stop(id).then((r) => (r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error })), (err) => fail(res, err));
+      }
       return true;
     }
     if (path === '/api/spawn' || path.startsWith('/api/spawn/')) {
@@ -681,13 +723,6 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
     }
     if (path === '/api/stats' || path.startsWith('/api/stats/')) {
       handleStatsRoute(req, res, url, deps.stats, sendJson);
-      return true;
-    }
-    if (path === '/api/demo') {
-      // Liga o modo demonstração para todo mundo: só pelo computador (o celular com login só vê o que foi liberado).
-      if (method !== 'POST') methodNotAllowed(res, 'POST');
-      else if (isRemote(req)) sendJson(res, 403, { error: tr('não liberado no acesso remoto (veja HABBLAUD_REMOTE_ALLOW)') });
-      else handleDemo(req, res).catch((err) => fail(res, err));
       return true;
     }
     if (path === '/api/updates') {

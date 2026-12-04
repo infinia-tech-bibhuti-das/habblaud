@@ -57,7 +57,7 @@ const account = (id: string, five = 10): AccountInfo => ({
 });
 
 function snap(agents: AgentInfo[], rooms: RoomInfo[] = [room('/p/loja')], accounts: AccountInfo[] = [account('.claude')]): OfficeSnapshot {
-  return { rev: 1, serverTime: T0, rooms, agents, accounts, meta: { demo: false, sources: [], startedAt: T0, version: 't' } };
+  return { rev: 1, serverTime: T0, rooms, agents, accounts, meta: { sources: [], startedAt: T0, version: 't' } };
 }
 
 /** Frame -> objeto comparável (Maps viram listas ordenadas). */
@@ -98,11 +98,7 @@ describe('timeline: resumo do snapshot', () => {
     expect(c.activity).toEqual({ kind: 'run', icon: '💻', text: 'Rodando npm test', at: T0 + 5, tool: 'Bash' });
     expect(c.shells).toEqual([{ id: 'b1', label: 'Testes', startedAt: T0, background: true, kind: 'shell' }]);
     expect(c.title!.length).toBeLessThanOrEqual(160);
-    expect(c.demo).toBeUndefined();
-    const f = compactSnapshot(snap([a, agent('demo:x1', { name: 'Caio' })], [room('/p/loja'), room('demo:/p/app', 1)], [account('.claude'), account('demo:.claude')]));
-    expect(f.agents.get('demo:x1')!.demo).toBe(true);
-    expect(f.rooms.get('demo:/p/app')!.demo).toBe(true);
-    expect(f.accounts.get('demo:.claude')!.demo).toBe(true);
+    const f = compactSnapshot(snap([a]));
     const acc = f.accounts.get('.claude')!;
     expect(acc).not.toHaveProperty('email');
     expect(acc).not.toHaveProperty('organization');

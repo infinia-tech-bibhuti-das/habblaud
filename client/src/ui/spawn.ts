@@ -4,12 +4,12 @@
 // digitado. O pedido pode levar anexos (POST /api/spawn/attachments, um por arquivo, antes do pedido) e ser ditado
 // (ui/dictation.ts, Whisper local no Mac). Pasta que o Claude Code não conhece cai no app (Enter lá).
 import { tr } from '../../../shared/i18n';
-import { isDemoId } from '../../../shared/timeline';
 import type { OfficeSnapshot } from '../../../shared/types';
 import type { UiContext } from './context';
 import { DictationButton, dictationAvailable, insertDictation } from './dictation';
 import { h, iconButton, setHidden, setText } from './dom';
 import { ICONS } from './icons';
+import { access } from '../net/access';
 
 export const SPAWN_PROMPT_MAX = 8_000;
 export const MAX_FILES = 8;
@@ -21,6 +21,41 @@ const POLL_MS = 700;
  */
 const WAIT_MS = 90_000;
 const LAST_FOLDER_KEY = 'habblaud.spawn.folder';
+
+/** Um comando de barra do infiniacode (o nome sem a barra). */
+export interface SpawnCommand {
+  name: string;
+  description?: string;
+}
+
+/**
+ * O trecho depois da "/" enquanto o pedido ainda é só o comando (`/rev`, por exemplo). Devolve null quando não é hora
+ * de sugerir: texto sem a barra no começo, ou já com espaço (argumentos digitados).
+ */
+export function slashQuery(value: string, caret = value.length): string | null {
+  const head = value.slice(0, Math.max(0, Math.min(caret, value.length)));
+  const m = /^\/([^\s/]*)$/.exec(head);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** Comandos que casam com o trecho; os que começam com ele vêm primeiro. */
+export function filterCommands(commands: readonly SpawnCommand[], query: string): SpawnCommand[] {
+  const q = query.toLowerCase();
+  const starts: SpawnCommand[] = [];
+  const inside: SpawnCommand[] = [];
+  for (const c of commands) {
+    const n = c.name.toLowerCase();
+    if (n.startsWith(q)) starts.push(c);
+    else if (n.includes(q)) inside.push(c);
+  }
+  return [...starts, ...inside];
+}
+
+/** O pedido com o comando escolhido e o cursor pronto para os argumentos. */
+export function insertCommand(name: string): { value: string; caret: number } {
+  const value = `/${name} `;
+  return { value, caret: value.length };
+}
 
 interface SpawnInfo {
   id: string;
@@ -43,7 +78,7 @@ export function spawnFolders(snap: Pick<OfficeSnapshot, 'rooms' | 'agents'> | nu
   const last = new Map<string, number>();
   for (const a of snap.agents) last.set(a.roomId, Math.max(last.get(a.roomId) ?? 0, a.lastEventAt ?? 0));
   const paths = [...snap.rooms]
-    .filter((r) => !isDemoId(r.id) && /^(\/|[A-Za-z]:[\\/])/.test(r.path ?? ''))
+    .filter((r) => /^(\/|[A-Za-z]:[\\/])/.test(r.path ?? ''))
     .sort((a, b) => (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0))
     .map((r) => r.path);
   return [...new Set(paths)];
@@ -78,6 +113,49 @@ function fileToBase64(file: Blob): Promise<string> {
     r.onerror = () => fail(new Error(tr('não deu para ler o arquivo')));
     r.readAsDataURL(file);
   });
+}
+
+/** Dados do clipboard de um evento de colar (só o que usamos; deixa a função abaixo testável sem DOM). */
+interface ClipboardData {
+  items?: ArrayLike<DataTransferItem> | null;
+  files?: ArrayLike<File> | null;
+}
+
+let pastedCount = 0;
+
+/** Imagem colada sem nome ganha um (o Chrome manda "image.png"; outros navegadores às vezes mandam nada). */
+function namePasted(file: File): File {
+  if (file.name) return file;
+  const ext = (file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+  return new File([file], `colado-${++pastedCount}.${ext}`, { type: file.type || 'image/png' });
+}
+
+/**
+ * Imagens copiadas (Ctrl/Cmd+V) viram anexos, como colar no terminal. Só imagens: o texto colado segue normal no
+ * campo. Lê `items` (eventos de colar) e cai em `files` quando não há items.
+ */
+export function pastedImages(data: ClipboardData | null | undefined): File[] {
+  if (!data) return [];
+  const out: File[] = [];
+  const items = data.items;
+  if (items?.length) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it?.kind === 'file' && it.type.startsWith('image/')) {
+        const f = it.getAsFile?.();
+        if (f) out.push(namePasted(f));
+      }
+    }
+  }
+  if (out.length) return out;
+  const files = data.files;
+  if (files?.length) {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (f?.type.startsWith('image/')) out.push(namePasted(f));
+    }
+  }
+  return out;
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -118,6 +196,8 @@ export class SpawnPanel {
   readonly el: HTMLElement;
   private readonly folderList: HTMLElement;
   private readonly otherBtn: HTMLButtonElement;
+  /** Fork: native macOS folder picker (POST /api/opencode/pick-folder). */
+  private readonly browseBtn: HTMLButtonElement;
   private readonly folder: HTMLInputElement;
   private readonly prompt: HTMLTextAreaElement;
   private readonly fileInput: HTMLInputElement;
@@ -130,11 +210,26 @@ export class SpawnPanel {
   private folders: FolderOption[] = [];
   private selected = '';
   private typing = false;
+  /** Folder chosen by the caller (e.g. a room's On-board button): stays selected and listed. */
+  private forced?: string;
   private files: PendingFile[] = [];
+  /** Which tool the new agent runs: Claude Code (POST /api/spawn) or infiniacode (POST /api/opencode/spawn). */
+  private target: 'claude' | 'infiniacode' = 'claude';
+  private readonly targetRow: HTMLElement;
+  private readonly targetBtns: Record<'claude' | 'infiniacode', HTMLButtonElement>;
+  private readonly hint: HTMLElement;
+  private attachBtn!: HTMLButtonElement;
+  private readonly claudeHint: HTMLElement;
+  /** Comandos de barra do infiniacode: sugestões enquanto o pedido começa com "/". */
+  private readonly commandList: HTMLElement;
+  private commands: SpawnCommand[] = [];
+  private commandsFolder = '';
+  private activeCommand = 0;
 
   constructor(private readonly ctx: UiContext) {
     this.folderList = h('div', { class: 'ui-spawn__folders', role: 'radiogroup', attrs: { 'aria-label': tr('Projetos recentes') } });
     this.otherBtn = h('button', { class: 'ui-spawn__other', type: 'button', on: { click: () => this.showOther(true) } }, tr('+ Outra pasta'));
+    this.browseBtn = h('button', { class: 'ui-spawn__other', type: 'button', text: tr('📂 Procurar…'), title: tr('Escolher uma pasta no Finder'), on: { click: () => void this.browse() } });
     this.folder = h('input', {
       class: 'ui-rename__input ui-spawn__path',
       type: 'text',
@@ -145,12 +240,13 @@ export class SpawnPanel {
       class: 'ui-rename__input ui-spawn__prompt',
       attrs: { id: 'ui-spawn-prompt', rows: 5, maxlength: SPAWN_PROMPT_MAX, placeholder: tr('O que o agente deve fazer (opcional)') },
     });
+    this.commandList = h('ul', { class: 'ui-spawn__commands', role: 'listbox', hidden: true, attrs: { 'aria-label': tr('Comandos do infiniacode') } });
     this.fileInput = h('input', { type: 'file', hidden: true, attrs: { multiple: true, 'aria-hidden': 'true', tabindex: '-1' } });
     this.fileInput.addEventListener('change', () => {
       this.addFiles([...(this.fileInput.files ?? [])]);
       this.fileInput.value = '';
     });
-    const attachBtn = h('button', { class: 'ui-btn ui-spawn__attach', type: 'button', attrs: { title: tr('Anexar imagens ou arquivos ao pedido') }, on: { click: () => this.fileInput.click() } });
+    const attachBtn = (this.attachBtn = h('button', { class: 'ui-btn ui-spawn__attach', type: 'button', attrs: { title: tr('Anexar imagens ou arquivos ao pedido') }, on: { click: () => this.fileInput.click() } }));
     const clip = h('span', { attrs: { 'aria-hidden': 'true' } });
     clip.innerHTML = ICONS.attach;
     attachBtn.append(clip, h('span', { text: tr('Anexar') }));
@@ -176,11 +272,30 @@ export class SpawnPanel {
       });
       field.addEventListener('keyup', (e) => e.stopPropagation());
     }
+    // Colar uma imagem copiada (Ctrl/Cmd+V) no pedido vira anexo, como colar no terminal; o texto segue normal.
+    this.prompt.addEventListener('paste', (e) => this.paste(e));
+    // Comandos de barra do infiniacode: "/" no começo do pedido abre as sugestões.
+    this.prompt.addEventListener('input', () => {
+      this.activeCommand = 0;
+      this.renderCommands();
+    });
+    this.prompt.addEventListener('keydown', (e) => this.onCommandKey(e));
+    this.prompt.addEventListener('click', () => this.renderCommands());
+    this.prompt.addEventListener('blur', () => setTimeout(() => this.hideCommands(), 120));
     this.folder.addEventListener('input', () => {
       this.selected = this.folder.value.trim();
       this.renderFolders();
     });
+    this.folder.addEventListener('change', () => void this.loadCommands(this.folder.value.trim()));
+    const pick = (t: 'claude' | 'infiniacode') => () => this.setTarget(t);
+    this.targetBtns = {
+      claude: h('button', { class: 'ui-btn ui-btn--sm', type: 'button', attrs: { role: 'radio' }, text: 'Claude Code', on: { click: pick('claude') } }),
+      infiniacode: h('button', { class: 'ui-btn ui-btn--sm', type: 'button', attrs: { role: 'radio' }, text: 'infiniacode', on: { click: pick('infiniacode') } }),
+    };
+    this.targetRow = h('div', { class: 'ui-spawn__target', role: 'radiogroup', attrs: { 'aria-label': tr('Ferramenta do agente') } }, this.targetBtns.claude, this.targetBtns.infiniacode);
     const close = iconButton(ICONS.close, tr('Fechar'), () => this.hide(), 'ui-icon-btn--sm');
+    this.hint = h('p', { class: 'ui-rename__hint' });
+    this.claudeHint = h('p', { class: 'ui-rename__hint', text: tr('Começa na hora uma sessão do Claude Code em segundo plano no computador, na pasta escolhida; as permissões chegam aqui. Pasta que o Claude Code ainda não conhece abre no app do Claude e espera o Enter lá. Anexos vão para ~/.habblaud/attachments e o pedido leva os caminhos.') });
     this.el = h(
       'div',
       { class: 'ui-popover ui-spawn', role: 'dialog', tabIndex: -1, attrs: { 'aria-label': tr('Novo agente'), id: 'ui-spawn', popover: 'auto' } },
@@ -188,15 +303,17 @@ export class SpawnPanel {
       h(
         'div',
         { class: 'ui-set-group ui-spawn__body' },
+        this.targetRow,
         h('p', { class: 'ui-spawn__label', attrs: { id: 'ui-spawn-folders-label' }, text: tr('Projeto') }),
         this.folderList,
-        this.otherBtn,
+        h('div', { class: 'ui-spawn__other-row' }, this.otherBtn, this.browseBtn),
         this.folder,
         h('label', { class: 'ui-spawn__label', attrs: { for: 'ui-spawn-prompt' }, text: tr('Pedido') }),
         this.prompt,
+        this.commandList,
         h('div', { class: 'ui-spawn__tools' }, this.dictate.el, attachBtn, this.fileInput),
         this.fileList,
-        h('p', { class: 'ui-rename__hint', text: tr('Começa na hora uma sessão do Claude Code em segundo plano no computador, na pasta escolhida; as permissões chegam aqui. Pasta que o Claude Code ainda não conhece abre no app do Claude e espera o Enter lá. Anexos vão para ~/.habblaud/attachments e o pedido leva os caminhos.') }),
+        this.hint,
         this.submitBtn,
         this.status,
       ),
@@ -215,12 +332,38 @@ export class SpawnPanel {
     }
   }
 
-  toggle(anchor: HTMLElement): void {
+  /** Claude Code and/or infiniacode, depending on what this page may start (GET /api/access). */
+  private setTarget(t: 'claude' | 'infiniacode'): void {
+    const a = access();
+    if (t === 'claude' && !a.spawn) t = 'infiniacode';
+    if (t === 'infiniacode' && !a.opencodeSpawn) t = 'claude';
+    this.target = t;
+    setHidden(this.targetRow, !(a.spawn && a.opencodeSpawn));
+    for (const k of ['claude', 'infiniacode'] as const) {
+      this.targetBtns[k].classList.toggle('is-on', k === t);
+      this.targetBtns[k].setAttribute('aria-checked', String(k === t));
+    }
+    if (t === 'infiniacode') setText(this.hint, tr('Começa na hora uma sessão nova do infiniacode na pasta escolhida (no serviço em segundo plano); o funcionário novo entra nessa sala. Abra no infiniacode para assumir. Anexos vão para ~/.habblaud/attachments e o pedido leva os caminhos.'));
+    else setText(this.hint, this.claudeHint.textContent ?? '');
+    if (t === 'infiniacode') void this.loadCommands((this.typing ? this.folder.value : this.selected).trim());
+    else this.hideCommands();
+  }
+
+  toggle(anchor: HTMLElement, folder?: string): void {
     this.anchor = anchor;
     if (this.isOpen) return this.hide();
+    this.forced = folder;
+    if (folder) {
+      this.selected = folder;
+      this.showOther(false);
+    }
+    // Always redraw: the room-only filter and the hidden buttons depend on `forced` (the list may not reload).
+    this.setFolders(this.folders);
+    this.setTarget(this.target);
     // Primeiro com o que o escritório já sabe; a lista do servidor (histórico) chega logo depois.
     if (!this.folders.length) this.setFolders(spawnFolders(this.ctx.store.snapshot).map((path) => ({ path, name: path.split(/[\\/]/).pop() || path, lastAt: 0 })));
     void this.loadFolders();
+    void this.loadCommands((this.typing ? this.folder.value : this.selected).trim());
     void this.checkDictation();
     if (!this.busy) setText(this.status, '');
     const r = anchor.getBoundingClientRect();
@@ -235,6 +378,7 @@ export class SpawnPanel {
 
   hide(): void {
     this.dictate.cancel();
+    this.hideCommands();
     if (typeof this.el.hidePopover === 'function' && this.isOpen) this.el.hidePopover();
     this.el.classList.remove('is-open');
     this.anchor?.setAttribute('aria-expanded', 'false');
@@ -253,20 +397,105 @@ export class SpawnPanel {
     setHidden(this.dictate.el, !(await dictationAvailable()));
   }
 
+  /** Busca os comandos de barra do projeto (só no infiniacode; a página pode abrir sessões). */
+  private async loadCommands(folder: string): Promise<void> {
+    if (this.target !== 'infiniacode' || !folder || folder === this.commandsFolder) return;
+    this.commandsFolder = folder;
+    this.commands = [];
+    try {
+      const r = await api<{ commands: SpawnCommand[] }>(`/api/opencode/commands?folder=${encodeURIComponent(folder)}`);
+      this.commands = Array.isArray(r.commands) ? r.commands : [];
+    } catch {
+      this.commandsFolder = ''; // tenta de novo na próxima vez
+    }
+    this.renderCommands();
+  }
+
+  /** Sugestões de comando enquanto o pedido é só "/trecho"; some com espaço, outra ferramenta ou lista vazia. */
+  private renderCommands(): void {
+    const query = this.target === 'infiniacode' ? slashQuery(this.prompt.value, this.prompt.selectionStart ?? this.prompt.value.length) : null;
+    const list = query === null ? [] : filterCommands(this.commands, query);
+    if (!list.length) return this.hideCommands();
+    if (this.activeCommand >= list.length) this.activeCommand = 0;
+    this.commandList.replaceChildren(
+      ...list.map((c, i) => {
+        const on = i === this.activeCommand;
+        return h(
+          'li',
+          { role: 'presentation' },
+          h(
+            'button',
+            { class: `ui-spawn__command${on ? ' is-on' : ''}`, type: 'button', role: 'option', attrs: { 'aria-selected': String(on) }, on: { click: () => this.useCommand(c.name) } },
+            h('span', { class: 'ui-spawn__command-name', text: `/${c.name}` }),
+            c.description ? h('span', { class: 'ui-spawn__command-desc', text: c.description }) : null,
+          ),
+        );
+      }),
+    );
+    setHidden(this.commandList, false);
+  }
+
+  private hideCommands(): void {
+    this.activeCommand = 0;
+    this.commandList.replaceChildren();
+    setHidden(this.commandList, true);
+  }
+
+  private useCommand(name: string): void {
+    const { value, caret } = insertCommand(name);
+    this.prompt.value = value;
+    this.prompt.setSelectionRange(caret, caret);
+    this.prompt.focus();
+    this.hideCommands();
+  }
+
+  /** Setas escolhem a sugestão; Enter/Tab aceitam; Esc fecha só a lista. O texto normal segue por Enter livre. */
+  private onCommandKey(e: KeyboardEvent): void {
+    if (this.commandList.hidden) return;
+    const count = this.commandList.querySelectorAll('.ui-spawn__command').length;
+    if (!count) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeCommand = (this.activeCommand + (e.key === 'ArrowDown' ? 1 : count - 1)) % count;
+      this.renderCommands();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      const query = slashQuery(this.prompt.value, this.prompt.selectionStart ?? this.prompt.value.length);
+      const name = query === null ? undefined : filterCommands(this.commands, query)[this.activeCommand]?.name;
+      if (name) this.useCommand(name);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.hideCommands();
+    }
+  }
+
   private setFolders(list: FolderOption[]): void {
+    if (this.forced && !list.some((f) => f.path === this.forced)) list = [{ path: this.forced, name: this.forced.split(/[\\/]/).pop() || this.forced, lastAt: 0 }, ...list];
     this.folders = list;
     if (!this.selected) {
       const pref = readPref();
       this.selected = list.some((f) => f.path === pref) ? pref : (list[0]?.path ?? '');
     }
     this.renderFolders();
+    void this.loadCommands(this.selected);
   }
 
   private renderFolders(): void {
     const now = Date.now();
+    // Opened from a room: only that room's folder (no other projects, no "+ Other folder").
+    const shown = this.forced ? this.folders.filter((f) => f.path === this.forced) : this.folders;
+    setHidden(this.otherBtn, !!this.forced);
+    setHidden(this.browseBtn, !!this.forced || !access().opencodeSpawn);
     const known = this.folders.some((f) => f.path === this.selected);
     this.folderList.replaceChildren(
-      ...this.folders.map((f) => {
+      ...shown.map((f) => {
         const on = f.path === this.selected && !this.typing;
         const when = ago(f.lastAt, now);
         return h(
@@ -294,6 +523,7 @@ export class SpawnPanel {
     setHidden(this.folder, true);
     this.otherBtn.classList.remove('is-on');
     this.renderFolders();
+    void this.loadCommands(path);
   }
 
   private showOther(on: boolean, value?: string): void {
@@ -309,6 +539,14 @@ export class SpawnPanel {
       });
       if (value === undefined) this.folder.focus();
     }
+  }
+
+  /** Ctrl/Cmd+V no campo do pedido: imagens copiadas viram anexos (o texto colado segue normal). */
+  private paste(e: ClipboardEvent): void {
+    const files = pastedImages(e.clipboardData);
+    if (!files.length) return;
+    e.preventDefault();
+    this.addFiles(files);
   }
 
   private addFiles(list: File[]): void {
@@ -347,6 +585,41 @@ export class SpawnPanel {
     this.status.classList.toggle('is-error', error);
   }
 
+  /** Opens the Finder folder picker on this Mac and selects the chosen folder. */
+  private async browse(): Promise<void> {
+    this.browseBtn.disabled = true;
+    this.say(tr('Escolha a pasta na janela do Finder…'));
+    try {
+      const r = await api<{ path: string }>('/api/opencode/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (!this.folders.some((f) => f.path === r.path)) this.folders = [{ path: r.path, name: r.path.split(/[\\/]/).pop() || r.path, lastAt: 0 }, ...this.folders];
+      this.typing = false;
+      this.showOther(false);
+      this.selected = r.path;
+      this.renderFolders();
+      this.say('');
+    } catch (err) {
+      const msg = (err as Error).message;
+      this.say(msg === 'cancelled' ? '' : tr('Não abriu o seletor de pastas: {0}', [msg]), msg !== 'cancelled');
+    } finally {
+      this.browseBtn.disabled = false;
+    }
+  }
+
+  /** Envia os anexos, um a um, e devolve os ids (a rota muda conforme a ferramenta do agente). */
+  private async uploadAttachments(route = '/api/spawn/attachments'): Promise<string[]> {
+    const ids: string[] = [];
+    for (const [i, f] of this.files.entries()) {
+      this.say(this.files.length > 1 ? tr('Enviando anexos ({0} de {1})…', [i + 1, this.files.length]) : tr('Enviando o anexo…'));
+      const r = await api<{ id: string }>(route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: f.file.name, type: f.file.type, data: await fileToBase64(f.file) }),
+      });
+      ids.push(r.id);
+    }
+    return ids;
+  }
+
   private async submit(): Promise<void> {
     if (this.busy) return;
     if (this.dictate.busy) return this.say(tr('Espere o ditado terminar.'), true);
@@ -354,17 +627,30 @@ export class SpawnPanel {
     if (!folder) return this.say(tr('Escolha o projeto.'), true);
     this.busy = true;
     this.submitBtn.disabled = true;
-    try {
-      const ids: string[] = [];
-      for (const [i, f] of this.files.entries()) {
-        this.say(this.files.length > 1 ? tr('Enviando anexos ({0} de {1})…', [i + 1, this.files.length]) : tr('Enviando o anexo…'));
-        const r = await api<{ id: string }>('/api/spawn/attachments', {
+    if (this.target === 'infiniacode') {
+      try {
+        const ids = await this.uploadAttachments('/api/opencode/attachments');
+        this.say(tr('Começando a sessão do infiniacode…'));
+        const r = await api<{ sessionId: string }>('/api/opencode/spawn', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: f.file.name, type: f.file.type, data: await fileToBase64(f.file) }),
+          body: JSON.stringify({ folder, prompt: this.prompt.value, ...(ids.length ? { attachments: ids } : {}) }),
         });
-        ids.push(r.id);
+        this.say(tr('Rodando: sessão {0} do infiniacode começou; o funcionário novo entra em instantes.', [r.sessionId]));
+        this.prompt.value = '';
+        this.clearFiles();
+        writePref(folder);
+        this.ctx.announce(tr('Agente novo do infiniacode rodando.'));
+      } catch (err) {
+        this.say(tr('Não começou: {0}', [(err as Error).message]), true);
+      } finally {
+        this.busy = false;
+        this.submitBtn.disabled = false;
       }
+      return;
+    }
+    try {
+      const ids = await this.uploadAttachments();
       this.say(tr('Começando no computador…'));
       let info = await api<SpawnInfo>('/api/spawn', {
         method: 'POST',

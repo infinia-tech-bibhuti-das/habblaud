@@ -10,7 +10,7 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OfficeSnapshot } from '../../shared/types';
-import { compactSnapshot, dayKey, diffFrames, isDayKey, isDemoId, keyframeOf, shiftDay, type TimelineFrame, type TimelineRecord } from '../../shared/timeline';
+import { compactSnapshot, dayKey, diffFrames, isDayKey, keyframeOf, shiftDay, type TimelineFrame, type TimelineRecord } from '../../shared/timeline';
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
 
@@ -34,8 +34,6 @@ export interface TimelineRecorderOptions {
   /** Pasta dos arquivos (<dataDir>/timeline). */
   dir: string;
   now?: () => number;
-  /** Quem é do modo demonstração (gravado com `demo: true`). Padrão: id com prefixo "demo:". */
-  isDemo?: (id: string) => boolean;
   keyframeMs?: number;
   throttleMs?: number;
   softBytes?: number;
@@ -55,7 +53,6 @@ export function timelineFile(dir: string, day: string): string | null {
 export class TimelineRecorder {
   private readonly dir: string;
   private readonly now: () => number;
-  private readonly isDemo: (id: string) => boolean;
   private readonly keyframeMs: number;
   private readonly throttleMs: number;
   private readonly softBytes: number;
@@ -85,7 +82,6 @@ export class TimelineRecorder {
   constructor(opts: TimelineRecorderOptions) {
     this.dir = opts.dir;
     this.now = opts.now ?? Date.now;
-    this.isDemo = opts.isDemo ?? isDemoId;
     this.keyframeMs = opts.keyframeMs ?? KEYFRAME_MS;
     this.throttleMs = opts.throttleMs ?? THROTTLE_MS;
     this.softBytes = opts.softBytes ?? SOFT_LIMIT_BYTES;
@@ -116,7 +112,7 @@ export class TimelineRecorder {
   /** Snapshot novo do Office (o hub chama a cada commit com mudança). */
   ingest(snap: OfficeSnapshot): void {
     try {
-      this.latest = compactSnapshot(snap, this.isDemo);
+      this.latest = compactSnapshot(snap);
       this.pending = true;
     } catch (err) {
       log.warnOnce(`timeline-ingest:${errMsg(err)}`, tr('Snapshot ignorado pela linha do tempo: {0}', [errMsg(err)]));

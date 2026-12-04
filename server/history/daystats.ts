@@ -2,12 +2,9 @@
 // persiste em ${dataDir}/stats/AAAA-MM-DD.json (um arquivo por dia no fuso do servidor), a cada 30 s e ao
 // encerrar. No boot recarrega os arquivos recentes (o dia sobrevive a reinícios), apaga os de mais de 30 dias e
 // monta um índice das horas com dados. Erros de disco só viram aviso no log: o servidor nunca cai por isso.
-//
-// Agentes do demo (prefixo "demo:") nunca entram nos dados reais: com o demo ligado eles alimentam um balde
-// separado, só em memória, semeado com um histórico fictício (shared/demo/daystats.ts) para o painel e os prints.
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentInfo, OfficeSnapshot } from '../../shared/types';
+import type { OfficeSnapshot } from '../../shared/types';
 import {
   addDays,
   dayKeyOf,
@@ -22,21 +19,16 @@ import {
   systemTimeZone,
   type DayStatsResponse,
   type StatsDaysResponse,
-  type StatsSource,
-  type StatsView,
 } from '../../shared/daystats';
-import { seedDemoHistory } from '../../shared/demo/daystats';
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
 
-/** Prefixo dos ids dos agentes do modo demonstração no servidor (ver Office.setDemo). */
-export const DEMO_ID_PREFIX = 'demo:';
 const FILE_RE = /^(\d{4}-\d{2}-\d{2})\.json$/;
 
 export interface DayStatsDeps {
   /** Pasta dos arquivos (`${dataDir}/stats`); null = só em memória (testes). */
   dir: string | null;
-  /** Estado atual do escritório (agentes reais e do demo, salas e contas). */
+  /** Estado atual do escritório (agentes, salas e contas). */
   snapshot: () => Pick<OfficeSnapshot, 'agents' | 'rooms' | 'accounts' | 'meta'>;
   now?: () => number;
   /** Fuso dos arquivos e da virada do dia (padrão: o do processo; no Docker, UTC). */
@@ -51,7 +43,6 @@ export class DayStatsService {
   private readonly startedAt: number;
   private readonly book: StatsBook;
   private readonly tracker: StatsTracker;
-  private demo: { book: StatsBook; tracker: StatsTracker } | null = null;
   /** Horas com dados de cada arquivo em disco (para listar os dias sem abrir todos). */
   private readonly index = new Map<string, number[]>();
   private sampleTimer: ReturnType<typeof setInterval> | null = null;
@@ -104,23 +95,7 @@ export class DayStatsService {
   /** Uma amostra do escritório (o relógio chama a cada segundo). */
   sample(now = this.now()): void {
     const snap = this.deps.snapshot();
-    const realAgents: AgentInfo[] = [];
-    const demoAgents: AgentInfo[] = [];
-    // Demo = id e conta com o prefixo do simulador (uma pasta de conta chamada "demo" não vira demo).
-    for (const a of snap.agents) (a.id.startsWith(DEMO_ID_PREFIX) && a.account.startsWith(DEMO_ID_PREFIX) ? demoAgents : realAgents).push(a);
-    const real: StatsView = { agents: realAgents, rooms: snap.rooms, accounts: snap.accounts };
-    const demo: StatsView = { agents: demoAgents, rooms: snap.rooms, accounts: snap.accounts };
-    this.tracker.observe(real, now);
-    if (snap.meta.demo) {
-      if (!this.demo) {
-        const book = new StatsBook((t) => dayKeyOf(t, this.tz));
-        seedDemoHistory(book, { ...demo, accounts: snap.accounts.filter((a) => a.id.startsWith(DEMO_ID_PREFIX)) }, now, this.tz);
-        this.demo = { book, tracker: new StatsTracker(book, { startedAt: now }) };
-      }
-      this.demo.tracker.observe(demo, now);
-    } else {
-      this.demo = null;
-    }
+    this.tracker.observe({ agents: snap.agents, rooms: snap.rooms, accounts: snap.accounts }, now);
   }
 
   /** Grava os dias que mudaram, aplica a retenção na virada do dia e libera da memória os dias antigos. */
@@ -136,11 +111,6 @@ export class DayStatsService {
     }
     // Sem disco, nada é tirado da memória (o que ficou sujo continua lá até gravar).
     this.book.evictBefore(addDays(today, -1));
-    this.demo?.book.evictBefore(addDays(today, -1));
-  }
-
-  isDemo(): boolean {
-    return this.demo !== null;
   }
 
   /** Hoje no fuso `tz`. */
@@ -157,33 +127,21 @@ export class DayStatsService {
     for (const d of this.book.list()) for (const k of daysFromHours(d.hoursWithData(), tz)) real.add(k);
     real.add(today);
     const list = (set: Set<string>) => [...set].filter((d) => d >= oldest && d <= today).sort().reverse();
-    const out: StatsDaysResponse = { tz, today, days: list(real), demoAvailable: this.demo !== null };
-    if (this.demo) {
-      const demoDays = new Set([today]);
-      for (const d of this.demo.book.list()) for (const k of daysFromHours(d.hoursWithData(), tz)) demoDays.add(k);
-      out.demoDays = list(demoDays);
-    }
-    return out;
+    return { tz, today, days: list(real) };
   }
 
-  /**
-   * Estatísticas do dia `day` (fuso `tz`). `source` ausente: o demo quando ele está ligado e o dia é hoje,
-   * senão os dados reais. null = não há dados desse dia (ou o demo pedido está desligado).
-   */
-  day(day: string, tz: string, source?: StatsSource): DayStatsResponse | null {
+  /** Estatísticas do dia `day` (fuso `tz`). null = não há dados desse dia. */
+  day(day: string, tz: string): DayStatsResponse | null {
     const now = this.now();
     const today = this.today(tz);
-    const src: StatsSource = source ?? (this.demo && day === today ? 'demo' : 'real');
-    if (src === 'demo' && !this.demo) return null;
-    const known = src === 'demo' ? this.days(tz).demoDays ?? [] : this.days(tz).days;
+    const known = this.days(tz).days;
     if (day !== today && !known.includes(day)) return null;
-    const book = src === 'demo' ? this.demo!.book : this.book;
     const datas: DayData[] = [];
     for (const key of fileDaysForQuery(day, tz, this.tz)) {
-      const d = book.peek(key) ?? (src === 'real' && this.index.has(key) ? this.readDay(key) : null);
+      const d = this.book.peek(key) ?? (this.index.has(key) ? this.readDay(key) : null);
       if (d) datas.push(d);
     }
-    return { source: src, demoAvailable: this.demo !== null, today, serverTime: now, stats: queryDay(datas, day, tz, now) };
+    return { today, serverTime: now, stats: queryDay(datas, day, tz, now) };
   }
 
   // ---------------------------------------------------------------- disco

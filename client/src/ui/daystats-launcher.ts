@@ -1,6 +1,5 @@
 // Botão "Meu dia" da barra superior. O painel (ui/daystats.ts, com gráficos e o acumulador compartilhado) fica num
-// pedaço separado do bundle e só é baixado na primeira abertura; no ?mock=1 carrega já no início, para o
-// acumulador local contar desde que a página abriu.
+// pedaço separado do bundle e só é baixado na primeira abertura.
 import type { UiComponent, UiContext } from './context';
 import type { DayPanel } from './daystats';
 import { iconButton } from './dom';
@@ -23,7 +22,6 @@ export class DayLauncher implements UiComponent {
   ) {
     this.button = iconButton(DAY_ICON, tr('Meu dia: para onde foi o tempo (M)'), () => this.toggle());
     this.button.setAttribute('aria-haspopup', 'dialog');
-    if (ctx.store.mock) void this.load();
   }
 
   toggle(): void {

@@ -1,14 +1,14 @@
-// Rotas do "Meu dia": GET /api/stats?day=AAAA-MM-DD&tz=<IANA>&source=real|demo e GET /api/stats/days?tz=<IANA>.
+// Rotas do "Meu dia": GET /api/stats?day=AAAA-MM-DD&tz=<IANA> e GET /api/stats/days?tz=<IANA>.
 // Só números agregados e nomes de projeto, conta e agente — a mesma exposição do /api/snapshot, então valem com
 // a porta exposta (sem a trava de bind local do terminal). Os parâmetros são validados com rigor (400).
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { addDays, canonicalTimeZone, parseDayKey, RETENTION_DAYS, type StatsSource } from '../../shared/daystats';
+import { addDays, canonicalTimeZone, parseDayKey, RETENTION_DAYS } from '../../shared/daystats';
 import type { DayStatsService } from '../history/daystats';
 import { tr } from '../../shared/i18n';
 
 type Send = (res: ServerResponse, status: number, body: unknown) => void;
 
-export type StatsQuery = { ok: true; day: string; tz: string; source?: StatsSource } | { ok: false; status: number; error: string };
+export type StatsQuery = { ok: true; day: string; tz: string } | { ok: false; status: number; error: string };
 
 /** Um parâmetro aparece no máximo uma vez (o valor é validado por quem chama). */
 function single(url: URL, name: string): { value?: string; error?: string } {
@@ -42,12 +42,7 @@ export function parseStatsQuery(url: URL, defaultTz: string, today: (tz: string)
   if (!parseDayKey(day)) return { ok: false, status: 400, error: tr('dia inválido: use AAAA-MM-DD (ex.: 2026-10-08)') };
   if (day > now) return { ok: false, status: 400, error: tr('dia no futuro') };
   if (day < addDays(now, -RETENTION_DAYS)) return { ok: false, status: 404, error: tr('o Habblaud guarda só os últimos {0} dias', [RETENTION_DAYS]) };
-  const s = single(url, 'source');
-  if (s.error) return { ok: false, status: 400, error: s.error };
-  if (s.value !== undefined && s.value !== 'real' && s.value !== 'demo') return { ok: false, status: 400, error: tr('fonte inválida: use real ou demo') };
-  const out: StatsQuery = { ok: true, day, tz: t.tz };
-  if (s.value) out.source = s.value;
-  return out;
+  return { ok: true, day, tz: t.tz };
 }
 
 /** Atende /api/stats e /api/stats/*. */
@@ -78,11 +73,7 @@ export function handleStatsRoute(req: IncomingMessage, res: ServerResponse, url:
     send(res, q.status, { error: q.error });
     return;
   }
-  if (q.source === 'demo' && !stats.isDemo()) {
-    send(res, 404, { error: tr('o modo demonstração está desligado') });
-    return;
-  }
-  const body = stats.day(q.day, q.tz, q.source);
+  const body = stats.day(q.day, q.tz);
   if (body) send(res, 200, body);
   else send(res, 404, { error: tr('sem estatísticas para este dia') });
 }

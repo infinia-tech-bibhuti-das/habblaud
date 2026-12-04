@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ago, formatBytes, shortPath, spawnFolders } from './spawn';
+import { ago, filterCommands, formatBytes, insertCommand, pastedImages, shortPath, slashQuery, spawnFolders } from './spawn';
 import { insertDictation, pickMimeType } from './dictation';
 
 describe('spawnFolders', () => {
-  it('pastas das salas, a mais recente primeiro, sem as do demo nem caminhos relativos', () => {
+  it('pastas das salas, a mais recente primeiro, sem caminhos relativos', () => {
     const rooms = [
       { id: 'r1', path: '/Users/a/antigo' },
       { id: 'r2', path: '/Users/a/novo' },
-      { id: 'demo:x', path: '/demo/x' },
       { id: 'r3', path: 'relativo' },
       { id: 'r4', path: 'C:\\code\\win' },
     ];
@@ -33,6 +32,29 @@ describe('Novo agente: lista de projetos e anexos', () => {
   });
 });
 
+describe('colar imagens do clipboard', () => {
+  it('só imagens viram anexos; nomes que vieram ficam', () => {
+    const png = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' });
+    const txt = new File(['oi'], 'nota.txt', { type: 'text/plain' });
+    const data = {
+      items: [
+        { kind: 'string', type: 'text/plain', getAsFile: () => null },
+        { kind: 'file', type: 'image/png', getAsFile: () => png },
+        { kind: 'file', type: 'text/plain', getAsFile: () => txt },
+      ],
+    };
+    expect(pastedImages(data as never).map((f) => f.name)).toEqual(['image.png']);
+  });
+  it('dá nome a imagem sem nome e cai em files quando não há items', () => {
+    const semNome = new File([new Uint8Array([1])], '', { type: 'image/jpeg' });
+    const out = pastedImages({ items: [], files: [semNome] });
+    expect(out).toHaveLength(1);
+    expect(out[0].name).toMatch(/^colado-\d+\.jpeg$/);
+    expect(pastedImages(null)).toEqual([]);
+    expect(pastedImages({ items: [{ kind: 'file', type: 'application/pdf', getAsFile: () => new File(['x'], 'a.pdf', { type: 'application/pdf' }) }] } as never)).toEqual([]);
+  });
+});
+
 describe('ditado no campo', () => {
   it('insere no cursor com espaço certo dos dois lados', () => {
     expect(insertDictation('', 0, 0, ' Crie um agente ')).toEqual({ value: 'Crie um agente', caret: 14 });
@@ -46,5 +68,29 @@ describe('ditado no campo', () => {
     expect(pickMimeType((t) => t.startsWith('audio/webm'))).toBe('audio/webm;codecs=opus');
     expect(pickMimeType(() => false)).toBeUndefined();
     expect(pickMimeType(() => { throw new Error('x'); })).toBeUndefined();
+  });
+});
+
+describe('comandos de barra no pedido (infiniacode)', () => {
+  it('só sugere com "/" no começo e sem espaço', () => {
+    expect(slashQuery('/rev')).toBe('rev');
+    expect(slashQuery('/')).toBe('');
+    expect(slashQuery('/Review')).toBe('review');
+    expect(slashQuery('/review main')).toBeNull();
+    expect(slashQuery('veja /review')).toBeNull();
+    expect(slashQuery('/usr/bin')).toBeNull();
+    expect(slashQuery('/review', 3)).toBe('re');
+    expect(slashQuery('/review', 1)).toBe('');
+  });
+
+  it('filtra: os que começam com o trecho vêm antes', () => {
+    const list = [{ name: 'review' }, { name: 'preview' }, { name: 'build' }, { name: 'build-harness' }];
+    expect(filterCommands(list, 'rev').map((c) => c.name)).toEqual(['review', 'preview']);
+    expect(filterCommands(list, 'build').map((c) => c.name)).toEqual(['build', 'build-harness']);
+    expect(filterCommands(list, 'zzz')).toEqual([]);
+  });
+
+  it('escolher um comando deixa o cursor para os argumentos', () => {
+    expect(insertCommand('review')).toEqual({ value: '/review ', caret: 8 });
   });
 });

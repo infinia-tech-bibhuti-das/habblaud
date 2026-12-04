@@ -61,8 +61,6 @@ export interface TimelineAgent {
   background?: true;
   title?: string;
   shells?: TimelineShell[];
-  /** Agente do modo demonstração (id com prefixo "demo:"): o player pode escondê-lo. */
-  demo?: true;
 }
 
 export interface TimelineRoom {
@@ -72,7 +70,6 @@ export interface TimelineRoom {
   slot: number;
   seed: number;
   createdAt: number;
-  demo?: true;
 }
 
 /** Conta resumida: sem e-mail, organização nem pasta; uso sem o horário da coleta (mudaria a cada resposta). */
@@ -87,7 +84,6 @@ export interface TimelineAccount {
   sessions: number;
   usage?: Pick<AccountUsage, 'fiveHour' | 'sevenDay' | 'source' | 'noQuota'>;
   usageStatus: AccountInfo['usageStatus'];
-  demo?: true;
 }
 
 export interface TimelineKeyframe {
@@ -182,7 +178,7 @@ export function compactShell(j: ShellJob): TimelineShell {
   return { id: j.id, label: clip(j.label, MAX_TEXT), startedAt: j.startedAt, background: j.background, kind: j.kind };
 }
 
-export function compactAgent(a: AgentInfo, demo = false): TimelineAgent {
+export function compactAgent(a: AgentInfo): TimelineAgent {
   const out: TimelineAgent = {
     id: a.id,
     kind: a.kind,
@@ -204,17 +200,14 @@ export function compactAgent(a: AgentInfo, demo = false): TimelineAgent {
   if (a.parts && Object.keys(a.parts).length) out.parts = { ...a.parts };
   if (a.title) out.title = clip(a.title, MAX_TITLE);
   if (a.shells?.length) out.shells = a.shells.map(compactShell);
-  if (demo) out.demo = true;
   return out;
 }
 
-export function compactRoom(r: RoomInfo, demo = false): TimelineRoom {
-  const out: TimelineRoom = { id: r.id, name: r.name, path: r.path, slot: r.slot, seed: r.seed, createdAt: r.createdAt };
-  if (demo) out.demo = true;
-  return out;
+export function compactRoom(r: RoomInfo): TimelineRoom {
+  return { id: r.id, name: r.name, path: r.path, slot: r.slot, seed: r.seed, createdAt: r.createdAt };
 }
 
-export function compactAccount(a: AccountInfo, demo = false): TimelineAccount {
+export function compactAccount(a: AccountInfo): TimelineAccount {
   const out: TimelineAccount = { id: a.id, short: a.short, name: a.name, color: a.color, sessions: a.sessions, usageStatus: a.usageStatus };
   if (a.provider) out.provider = a.provider;
   if (a.plan) out.plan = a.plan;
@@ -225,18 +218,14 @@ export function compactAccount(a: AccountInfo, demo = false): TimelineAccount {
     if (a.usage.noQuota) u.noQuota = true;
     out.usage = u;
   }
-  if (demo) out.demo = true;
   return out;
 }
 
-/** Agentes, salas e contas do modo demonstração usam o prefixo "demo:" (ver Office.setDemo). */
-export const isDemoId = (id: string): boolean => id.startsWith('demo:');
-
-export function compactSnapshot(snap: OfficeSnapshot, isDemo: (id: string) => boolean = isDemoId): TimelineFrame {
+export function compactSnapshot(snap: OfficeSnapshot): TimelineFrame {
   return {
-    rooms: new Map(snap.rooms.map((r) => [r.id, compactRoom(r, isDemo(r.id))])),
-    agents: new Map(snap.agents.map((a) => [a.id, compactAgent(a, isDemo(a.id))])),
-    accounts: new Map(snap.accounts.map((a) => [a.id, compactAccount(a, isDemo(a.id))])),
+    rooms: new Map(snap.rooms.map((r) => [r.id, compactRoom(r)])),
+    agents: new Map(snap.agents.map((a) => [a.id, compactAgent(a)])),
+    accounts: new Map(snap.accounts.map((a) => [a.id, compactAccount(a)])),
   };
 }
 

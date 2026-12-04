@@ -1,4 +1,4 @@
-// Modelo do escritório: agentes (reais e de demonstração), salas, feed e avisos.
+// Modelo do escritório: agentes reais, salas, feed e avisos.
 // Os observadores de fontes (sources/watcher.ts) chamam os métodos de mutação; o hub SSE
 // chama commit() (com throttle) para obter o snapshot novo, o feed e os avisos pendentes.
 import type {
@@ -12,7 +12,6 @@ import type {
   Notice,
   NoticeLevel,
   OfficeSnapshot,
-  PermissionDecision,
   PermissionRequestInfo,
   Provider,
   PtyInfo,
@@ -25,7 +24,6 @@ import type {
 } from '../../shared/types';
 import { SHELL_WAIT_TOOL, SPECIAL, type ShellOutcome } from '../../shared/activity';
 import { nameKey, type AppearanceParts } from '../../shared/appearance';
-import { DemoSimulator } from '../../shared/demo/simulator';
 import { describeGitHubEvent, githubEventKey, RoomEffects, type GitHubEvent } from '../../shared/github';
 import { hash32 } from '../../shared/hash';
 import { applyPermission } from '../permissions/registry';
@@ -207,8 +205,6 @@ export class Office {
   private rev = 0;
   private dirty = true;
   private last: OfficeSnapshot | null = null;
-  private demo: DemoSimulator | null = null;
-  private demoSnap: OfficeSnapshot | null = null;
   private booting = false;
   /** Fontes bootando agora (beginBoot/endBoot contados): o boot só termina quando todas terminaram. */
   private bootDepth = 0;
@@ -299,16 +295,11 @@ export class Office {
   detail(id: string): AgentDetail | undefined {
     const rec = this.agents.get(id);
     if (rec) return { agent: cloneAgent(rec.info), history: rec.history.slice() };
-    const demo = this.demoSnap?.agents.find((a) => a.id === id);
-    return demo ? { agent: cloneAgent(demo), history: demo.recent.slice() } : undefined;
+    return undefined;
   }
 
   recentFeed(n: number): FeedItem[] {
     return this.feed.slice(-n);
-  }
-
-  isDemo(): boolean {
-    return this.demo !== null;
   }
 
   // ---------------------------------------------------------------- agentes principais
@@ -760,54 +751,6 @@ export class Office {
     this.markDirty();
   }
 
-  /** Decisão para um pedido fictício do demo. true = o pedido era do demo (e foi respondido). */
-  decideDemoPermission(requestId: string, d: PermissionDecision): boolean {
-    if (!this.demo) return false;
-    const now = this.now();
-    if (!this.demo.decidePermission(requestId, d, now)) return false;
-    this.demoSnap = this.demo.snapshot(now);
-    this.markDirty();
-    return true;
-  }
-
-  /** Pedido fictício do demo (já vem completo no snapshot). */
-  demoPermission(requestId: string): PermissionRequestInfo | undefined {
-    return this.demoSnap?.agents.find((a) => a.permission?.id === requestId)?.permission;
-  }
-
-  // ---------------------------------------------------------------- mensagens pelo escritório (server/messages)
-
-  /** Agente fictício do demo (só existe no snapshot), para o registro de mensagens. */
-  demoAgent(id: string): AgentInfo | undefined {
-    return this.demoSnap?.agents.find((a) => a.id === id);
-  }
-
-  /** Entrega fictícia de uma mensagem a um agente do demo. false = ele já saiu (ou o demo foi desligado). */
-  deliverDemoMessage(agentId: string, text: string): boolean {
-    if (!this.demo) return false;
-    const now = this.now();
-    if (!this.demo.receiveMessage(agentId, text, now)) return false;
-    this.demoSnap = this.demo.snapshot(now);
-    this.markDirty();
-    return true;
-  }
-
-  // ---------------------------------------------------------------- demonstração
-
-  setDemo(enabled: boolean): void {
-    if (enabled === this.isDemo()) return;
-    const now = this.now();
-    if (enabled) {
-      this.demo = new DemoSimulator({ idPrefix: 'demo:' }, now);
-      this.demoSnap = this.demo.snapshot(now);
-    } else {
-      this.demo = null;
-      this.demoSnap = null;
-    }
-    this.recomputeRoomNames();
-    this.markDirty();
-  }
-
   // ---------------------------------------------------------------- personagem do projeto (editor)
 
   /** Escolhe nome e aparência do agente principal `id` e grava como o personagem da sala dele. */
@@ -863,7 +806,7 @@ export class Office {
     return 'ok';
   }
 
-  /** Agente principal real e presente (nem subagente, nem demo, nem saindo). */
+  /** Agente principal real e presente (nem subagente, nem saindo). */
   private editable(id: string): AgentRecord | undefined {
     const rec = this.agents.get(id);
     return rec && rec.info.kind === 'main' && rec.removeAt === undefined ? rec : undefined;
@@ -894,9 +837,6 @@ export class Office {
       if (r.info.id === id || (r.removeAt !== undefined && !leaving) || nameKey(r.info.name) !== key) continue;
       return tr('{0} já está no escritório em {1}', [r.info.name, this.roomName(r.info.roomId)]);
     }
-    for (const a of this.demoSnap?.agents ?? []) {
-      if (nameKey(a.name) === key) return tr('{0} já está no escritório em {1}', [a.name, this.roomName(a.roomId)]);
-    }
     for (const [n, room] of this.deps.names.reservedNames(roomId)) {
       if (nameKey(n) === key) return tr('{0} já é o personagem de {1}', [n, this.roomName(room)]);
     }
@@ -905,20 +845,9 @@ export class Office {
 
   // ---------------------------------------------------------------- relógio
 
-  /** Avança o demo e remove quem já cumpriu o período de graça. Chamar a cada ~250 ms. */
+  /** Remove quem já cumpriu o período de graça. Chamar a cada ~250 ms. */
   tick(): void {
     const now = this.now();
-    if (this.demo) {
-      const r = this.demo.tick(now);
-      if (r.changed) {
-        this.demoSnap = this.demo.snapshot(now);
-        this.recomputeRoomNames();
-        this.dirty = true;
-      }
-      if (r.feed.length) this.pushFeed(r.feed);
-      this.pendingNotices.push(...r.notices);
-      if (r.changed || r.feed.length || r.notices.length) this.markDirty();
-    }
     let removed = false;
     for (const [id, rec] of this.agents) {
       if (rec.removeAt !== undefined && now >= rec.removeAt) {
@@ -954,7 +883,6 @@ export class Office {
   private build(): OfficeSnapshot {
     const now = this.now();
     const entries = new Map(this.rooms);
-    for (const r of this.demoSnap?.rooms ?? []) entries.set(r.id, { path: r.path, createdAt: r.createdAt });
     this.slots.sync(entries.keys(), now);
     const rooms: RoomInfo[] = [...entries]
       .map(([id, r]) => ({
@@ -966,22 +894,17 @@ export class Office {
         createdAt: r.createdAt,
       }))
       .sort((a, b) => a.slot - b.slot);
-    // festa/alarme (eventos do GitHub): das salas reais ou do demo
+    // festa/alarme (eventos do GitHub): das salas reais
     for (const room of rooms) {
-      const effect = this.effects.get(room.id, now) ?? this.demoSnap?.rooms.find((r) => r.id === room.id)?.effect;
+      const effect = this.effects.get(room.id, now);
       if (effect) room.effect = { ...effect };
     }
     const perms = this.deps.permissions?.();
     const real = [...this.agents.values()].map((r) => applyPermission(cloneAgent(r.info), perms?.get(r.info.id)));
     const reach = this.deps.messages?.();
-    // Mensagens pelo escritório: principais presentes cuja sessão está com o plugin conectado. No demo quem decide é
-    // o simulador; com o recurso desligado, ninguém recebe.
+    // Mensagens pelo escritório: principais presentes cuja sessão está com o plugin conectado. Com o recurso
+    // desligado, ninguém recebe.
     for (const a of real) if (reach?.has(a.id) && a.kind === 'main' && a.status !== 'offline' && a.status !== 'done') a.canMessage = true;
-    const demoAgents = (this.demoSnap?.agents ?? []).map((a) => {
-      if (reach || !a.canMessage) return a;
-      const { canMessage: _off, ...rest } = a;
-      return rest;
-    });
     const trim = (a: AgentInfo): AgentInfo => (a.recent.length > SNAPSHOT_RECENT ? { ...a, recent: a.recent.slice(-SNAPSHOT_RECENT) } : a);
     const sessions = new Map<string, number>();
     for (const a of real) if (a.kind === 'main' && a.status !== 'offline') sessions.set(a.account, (sessions.get(a.account) ?? 0) + 1);
@@ -990,11 +913,10 @@ export class Office {
       rev: this.rev,
       serverTime: now,
       rooms,
-      agents: [...real, ...demoAgents].map(trim),
-      accounts: [...this.deps.accounts(sessions), ...(this.demoSnap?.accounts ?? [])],
+      agents: real.map(trim),
+      accounts: this.deps.accounts(sessions),
       ...(ptys ? { ptys: ptys.list } : {}),
       meta: {
-        demo: this.isDemo(),
         sources: this.deps.sources(),
         startedAt: this.deps.startedAt,
         version: this.deps.version,
@@ -1018,7 +940,6 @@ export class Office {
       if (r.info.id === exceptId || (exceptSession && r.info.kind === 'main' && r.info.sessionId === exceptSession)) continue;
       used.add(r.info.name);
     }
-    for (const a of this.demoSnap?.agents ?? []) used.add(a.name);
     for (const n of this.deps.names.reservedNames().keys()) used.add(n);
     return used;
   }
@@ -1047,7 +968,6 @@ export class Office {
 
   private recomputeRoomNames(): void {
     const paths = new Map([...this.rooms].map(([id, r]) => [id, r.path]));
-    for (const r of this.demoSnap?.rooms ?? []) paths.set(r.id, r.path);
     this.roomNames = roomDisplayNames(paths);
     for (const [id, path] of paths) {
       const alias = this.deps.roomAlias?.(path);

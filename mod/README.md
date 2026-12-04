@@ -1,48 +1,50 @@
-# Plugins do Claude Code do Habblaud
+# Habblaud's Claude Code plugins
 
-O repositório é também um marketplace de plugins do Claude Code: `.claude-plugin/marketplace.json` (na raiz)
-lista o marketplace `habblaud` com três plugins, um em cada pasta daqui: o mod `habblaud` (só observa),
-`habblaud-permissoes` (responder permissões pelo escritório) e `habblaud-mensagens` (mandar mensagens pelo
-escritório). O `npm run mod:install` instala os três; `--sem-permissoes` e `--sem-mensagens` deixam o seu de fora.
-As versões acompanham o `package.json` (o teste `server/test/mod.test.ts` falha se divergirem).
+The repository is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.json` (at the root) lists the
+`habblaud` marketplace with three plugins, one in each folder here: the `habblaud` mod (observe only),
+`habblaud-permissoes` (answer permission requests from the office) and `habblaud-mensagens` (send messages from the
+office). `npm run mod:install` installs all three; `--sem-permissoes` and `--sem-mensagens` leave yours out. Versions
+follow `package.json` (the `server/test/mod.test.ts` test fails if they diverge).
 
-Testado com o **Claude Code 2.1.293** (o `habblaud-mensagens`, por enquanto só pelo `claude plugin test` do
-2.1.295). Mods (hooks em TypeScript carregados pelo próprio Claude Code) existem a partir da 2.1.287; a API ainda é
-"early access" e pode mudar entre versões. Em versões anteriores, use os instaladores de sempre
-(`npm run usage:install` e `npm run hooks:install`); mandar mensagens pelo escritório só existe com o mod. A
-instalação está no README principal.
+Tested with **Claude Code 2.1.293** (`habblaud-mensagens`, for now only through `claude plugin test` from 2.1.295).
+Mods (TypeScript hooks loaded by Claude Code itself) exist from 2.1.287; the API is still "early access" and may
+change between versions. On earlier versions, use the usual installers (`npm run usage:install` and
+`npm run hooks:install`); sending messages through the office only exists with the mod. Installation is in the main
+README.
 
-## `habblaud` — o mod
+## `habblaud` — the mod
 
-`habblaud/hooks/register.ts`, um módulo só, sem build. Liga cada sessão ao escritório sem ler a conversa:
+`habblaud/hooks/register.ts`, a single module, no build. It connects each session to the office without reading the
+conversation:
 
-- **Uso do plano (5h e semanal):** no início da sessão e a cada `session.measure` (depois de cada turno e quando
-  um limite anda um ponto) lê `$.session.usage().rateLimits` e grava `~/.habblaud/usage/<conta>.json` (ou em
-  `HABBLAUD_USAGE_DIR`) no mesmo formato do tap de statusline, mais `"source": "mod"`. Substitui o
-  `npm run usage:install`: o seu statusline fica intocado. A conta é a pasta de `CLAUDE_CONFIG_DIR` (o primeiro
-  item) ou `~/.claude` (`~` é o `HOME`; no Windows sem ele, o `USERPROFILE`). Valores iguais gravados há menos de
-  10 s não são regravados; falha ao gravar = silêncio.
-- **"Precisa de você" embaixo do prompt:** a cada 5 s pergunta ao Habblaud local
-  (`GET http://127.0.0.1:<HABBLAUD_PORT ou 4747>/api/mod/summary`) quem está esperando, já sem esta sessão e os
-  subagentes dela, e mostra `🏢 Valentina precisa de você em loja-virtual` ou
-  `🏢 2 precisam de você: Valentina (loja-virtual), Elias (app-mobile)` (até 3 nomes, depois "e mais N").
-  Ninguém esperando ou Habblaud fora do ar: a linha some; fora do ar, as perguntas passam a ser a cada 30 s até
-  ele voltar. Só em sessões que desenham (no `claude -p` não pergunta nada).
-- **`/habblaud`:** resumo do escritório inteiro, respondido pelo próprio mod (não chama o modelo, não gasta uso):
+- **Plan usage (5-hour and weekly):** at session start and on every `session.measure` (after each turn and when a
+  limit moves one point) it reads `$.session.usage().rateLimits` and writes `~/.habblaud/usage/<account>.json` (or
+  `HABBLAUD_USAGE_DIR`) in the same format as the statusline tap, plus `"source": "mod"`. It replaces
+  `npm run usage:install`: your statusline stays untouched. The account is the `CLAUDE_CONFIG_DIR` folder (the first
+  item) or `~/.claude` (`~` is `HOME`; on Windows without it, `USERPROFILE`). Equal values written less than 10 s ago
+  are not rewritten; a write failure = silence.
+- **"Needs you" below the prompt:** every 5 s it asks the local Habblaud
+  (`GET http://127.0.0.1:<HABBLAUD_PORT or 4747>/api/mod/summary`) who is waiting, already excluding this session and
+  its subagents, and shows `🏢 Valentina needs you in loja-virtual` or
+  `🏢 2 need you: Valentina (loja-virtual), Elias (app-mobile)` (up to 3 names, then "and N more").
+  Nobody waiting or Habblaud down: the line disappears; while down, the requests become every 30 s until it returns.
+  Only in sessions that draw (in `claude -p` it asks nothing).
+- **`/habblaud`:** a summary of the whole office, answered by the mod itself (it does not call the model, does not
+  spend usage):
 
   ```
-  Habblaud 0.3.0 em http://localhost:4747
-  7 agentes · 3 trabalhando · 2 precisam de você
-  ✋ Valentina (loja-virtual): aprovar uma permissão · dá para responder pelo escritório
-  ✋ Elias (app-mobile): responder no terminal
+  Habblaud 0.3.0 at http://localhost:4747
+  7 agents · 3 working · 2 need you
+  ✋ Valentina (loja-virtual): approve a permission · can be answered from the office
+  ✋ Elias (app-mobile): answer in the terminal
   ```
 
-  Fora do ar: `O Habblaud não respondeu em http://localhost:4747. Para subir: npm run docker:up na pasta do Habblaud.`
+  Down: `Habblaud did not respond at http://localhost:4747. To start it: npm run docker:up in the Habblaud folder.`
 
-### O que ele acessa
+### What it accesses
 
-Saída de `claude plugin validate --strict mod/habblaud` (a análise estática que o Claude Code faz antes de
-carregar o módulo; nada fora desta lista é chamado):
+Output of `claude plugin validate --strict mod/habblaud` (the static analysis Claude Code runs before loading the
+module; nothing outside this list is called):
 
 ```
 ❯ ./register.ts hooks: session.start, session.measure, command.run{command=habblaud}
@@ -52,59 +54,61 @@ carregar o módulo; nada fora desta lista é chamado):
 ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HABBLAUD_PORT, HABBLAUD_USAGE_DIR, HOME, USERPROFILE
 ```
 
-Em palavras: só observa (nenhum hook decide nada: não aprova ferramentas, não muda prompts, não lê mensagens),
-grava um único arquivo (o de uso), fala só com `127.0.0.1` e lê cinco variáveis de ambiente. `$.clock.after` é o
-prazo de 2 s de cada pergunta ao Habblaud (`$.http.fetch` não aceita AbortSignal).
+In words: it only observes (no hook decides anything: it does not approve tools, change prompts or read messages),
+writes a single file (the usage one), talks only to `127.0.0.1` and reads five environment variables. `$.clock.after`
+is the 2 s deadline for each request to Habblaud (`$.http.fetch` does not accept AbortSignal).
 
-## `habblaud-permissoes` — responder permissões pelo escritório
+## `habblaud-permissoes` — answer permission requests from the office
 
-Um hook `PermissionRequest` comum (sem mod), em `habblaud-permissoes/hooks/hooks.json`:
+A regular `PermissionRequest` hook (no mod), in `habblaud-permissoes/hooks/hooks.json`:
 
 ```json
 { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/permission-hook.mjs\"", "timeout": 86430, "statusMessage": "Aguardando resposta no Habblaud" }] }
 ```
 
-O script `hooks/permission-hook.mjs` é o mesmo que o `npm run hooks:install` instala (fonte única; Node puro, só
-`node:*`, porque o Claude Code copia apenas a pasta do plugin para o cache). Ele manda o pedido ao Habblaud local
-e espera a resposta por até 5 min; o diálogo continua no terminal e vale o que você responder primeiro. Sem o
-Habblaud no ar ou sem nenhuma página aberta, sai na hora. Porta: `HABBLAUD_PORT` (padrão 4747); espera:
-`HABBLAUD_PERMISSION_TIMEOUT` (padrão 300 s, até 86400 s = 24 h; o tempo limite do hook no plugin é 86430 s). Para aprovar
-pelo celular longe do computador, ponha `"env": { "HABBLAUD_PERMISSION_TIMEOUT": "86400" }` no `settings.json` da
-conta: vale para as sessões abertas depois. Subagentes em segundo plano só mostram o diálogo quando o hook termina,
-por isso o padrão continua 5 min. Precisa de `node` 22+ no `PATH` da sessão.
+The `hooks/permission-hook.mjs` script is the same one `npm run hooks:install` installs (single source; pure Node,
+only `node:*`, because Claude Code copies only the plugin folder to the cache). It sends the request to the local
+Habblaud and waits for the response for up to 5 min; the dialog continues in the terminal and whichever you answer
+first wins. Without Habblaud running or without any page open, it exits immediately. Port: `HABBLAUD_PORT` (default
+4747); wait: `HABBLAUD_PERMISSION_TIMEOUT` (default 300 s, up to 86400 s = 24 h; the hook timeout in the plugin is
+86430 s). To approve from your phone away from the computer, put `"env": { "HABBLAUD_PERMISSION_TIMEOUT": "86400" }`
+in the account's `settings.json`: it applies to sessions opened afterwards. Background subagents only show the dialog
+when the hook finishes, which is why the default remains 5 min. Requires `node` 22+ in the session's `PATH`.
 
-`claude plugin validate --strict mod/habblaud-permissoes`: `✔ Validation passed` (o validador também confere o
-esquema do `hooks.json`).
+`claude plugin validate --strict mod/habblaud-permissoes`: `✔ Validation passed` (the validator also checks the
+`hooks.json` schema).
 
-## `habblaud-mensagens` — mensagens pelo escritório
+## `habblaud-mensagens` — messages from the office
 
-`habblaud-mensagens/hooks/register.ts`, um módulo só, sem build. Leva para a sessão o que você digita no escritório
-(no painel do agente ou no terminal da tecla T), como se você tivesse digitado no terminal:
+`habblaud-mensagens/hooks/register.ts`, a single module, no build. It takes to the session what you type in the
+office (in the agent panel or in the terminal on the T key), as if you had typed it in the terminal:
 
-- **Busca:** a cada 2 s, só em sessões que desenham (no `claude -p` não pergunta nada),
-  `POST http://127.0.0.1:<HABBLAUD_PORT ou 4747>/api/mod/inbox` com `{session, account}`. A pergunta também marca a
-  sessão como presente: é ela que mostra, na página, a caixa de mensagem do agente (sem o plugin, a página dá a dica
-  de instalar). Fora do ar, ou respondendo outra coisa (403 com as mensagens desligadas, 404 numa versão sem a
-  rota), passa a perguntar a cada 30 s até ele voltar.
-- **Entrega:** cada mensagem, na ordem, vai por `$.prompt.submit({ text, asUser: true })`. O modelo lê o texto como
-  seu, sem o "The habblaud-mensagens plugin sent a message" (o registro da sessão ainda diz que veio do plugin), e o
-  texto vai exatamente como foi digitado. Com a sessão no meio de um turno, o Claude Code guarda o prompt e o roda
-  num turno só dele quando o atual terminar (um prompt de plugin nunca entra no meio do turno, como um digitado
-  pode entrar). Um hook que recuse a mensagem (`{drop}`) ou uma exceção viram falha, com o motivo, na página.
-- **Confirmação:** um `POST /api/mod/inbox/ack` com o resultado de cada uma (`{session, results: [{id, ok, error?}]}`).
-  A espera por mensagem é de no máximo 2 s: passou disso, a sessão está ocupada, a mensagem está na fila dela e
-  conta como entregue (as seguintes vão em seguida, na ordem). Assim uma rodada nunca passa de uns poucos segundos e
-  a presença (10 s) e a confirmação (30 s) do servidor não vencem com a sessão ocupada; o preço é que uma recusa
-  depois desses 2 s não chega à página.
+- **Polling:** every 2 s, only in sessions that draw (in `claude -p` it asks nothing),
+  `POST http://127.0.0.1:<HABBLAUD_PORT or 4747>/api/mod/inbox` with `{session, account}`. The request also marks the
+  session as present: it is what shows, on the page, the agent's message box (without the plugin, the page gives the
+  hint to install it). Down, or answering something else (403 with messages off, 404 on a version without the route),
+  it starts asking every 30 s until it returns.
+- **Delivery:** each message, in order, goes through `$.prompt.submit({ text, asUser: true })`. The model reads the
+  text as yours, without "The habblaud-mensagens plugin sent a message" (the session record still says it came from
+  the plugin), and the text goes exactly as typed. With the session in the middle of a turn, Claude Code queues the
+  prompt and runs it in its own turn when the current one ends (a plugin prompt never enters the middle of a turn, as
+  a typed one can). A hook that rejects the message (`{drop}`) or an exception becomes a failure, with the reason, on
+  the page.
+- **Confirmation:** a `POST /api/mod/inbox/ack` with the result of each one (`{session, results: [{id, ok, error?}]}`).
+  The wait per message is at most 2 s: beyond that, the session is busy, the message is in its queue and counts as
+  delivered (the following ones go right after, in order). This way a round never takes more than a few seconds and
+  the server's presence (10 s) and confirmation (30 s) do not expire with the session busy; the price is that a
+  rejection after those 2 s does not reach the page.
 
-Fica separado do mod `habblaud` de propósito: aquele só observa; este age, digitando na sessão em seu nome. Para
-ficar sem ele: `npm run mod:install -- --sem-mensagens` (um já instalado continua; para tirar:
-`claude plugin uninstall habblaud-mensagens@habblaud`). O `npm run docker:up` atualiza o plugin de quem já o tem,
-mas não o instala sozinho: numa conta com o mod e sem ele, só dá a dica de rodar o `npm run mod:install`.
+It is deliberately separate from the `habblaud` mod: that one only observes; this one acts, typing into the session on
+your behalf. To go without it: `npm run mod:install -- --sem-mensagens` (an already installed one remains; to remove
+it: `claude plugin uninstall habblaud-mensagens@habblaud`). `npm run docker:up` updates the plugin for those who
+already have it, but does not install it on its own: on an account with the mod and without it, it only gives the hint
+to run `npm run mod:install`.
 
-### O que ele acessa
+### What it accesses
 
-Saída de `claude plugin validate --strict mod/habblaud-mensagens`:
+Output of `claude plugin validate --strict mod/habblaud-mensagens`:
 
 ```
 ❯ ./register.ts hooks: session.start
@@ -113,28 +117,28 @@ Saída de `claude plugin validate --strict mod/habblaud-mensagens`:
 ❯ ./register.ts env reads: CLAUDE_CODE_ENTRYPOINT, CLAUDE_CONFIG_DIR, HABBLAUD_PORT, HOME, USERPROFILE
 ```
 
-Em palavras: um hook só (`session.start`, que liga o relógio das rodadas); a única ação na sessão é o
-`$.prompt.submit` das mensagens; não lê a conversa, não grava arquivo nenhum, fala só com `127.0.0.1` e lê quatro
-variáveis de ambiente (a conta sai do `CLAUDE_CONFIG_DIR`, como no mod). `$.clock.after` é o prazo de 2 s de cada
-pedido ao Habblaud e de cada `$.prompt.submit`.
+In words: a single hook (`session.start`, which starts the round clock); the only action on the session is the
+`$.prompt.submit` of messages; it does not read the conversation, does not write any file, talks only to `127.0.0.1`
+and reads four environment variables (the account comes from `CLAUDE_CONFIG_DIR`, as in the mod). `$.clock.after` is
+the 2 s deadline for each request to Habblaud and each `$.prompt.submit`.
 
-Porta: `HABBLAUD_PORT` (padrão 4747). Precisa do Claude Code 2.1.287+ e de um Habblaud com as mensagens ligadas: a
-mesma trava do terminal e das permissões (porta presa ao `127.0.0.1` e cabeçalho Host local) e `HABBLAUD_MENSAGENS`
-não desligado (`0`, `false`, `off` ou `no` desligam). Qualquer processo desta máquina que fale com o Habblaud
-consegue mandar uma mensagem às sessões com o plugin: por isso a trava local.
+Port: `HABBLAUD_PORT` (default 4747). Requires Claude Code 2.1.287+ and a Habblaud with messages enabled: the same lock
+as the terminal and permissions (port bound to `127.0.0.1` and a local Host header) and `HABBLAUD_MENSAGENS` not
+disabled (`0`, `false`, `off` or `no` disable it). Any process on this machine that talks to Habblaud can send a
+message to sessions with the plugin: hence the local lock.
 
-## Desenvolver
+## Developing
 
 ```bash
-claude --plugin-dir mod/habblaud                     # carrega o mod numa sessão, sem instalar (recarrega ao salvar)
-claude -p "/habblaud" --plugin-dir mod/habblaud      # testa o comando sem sessão interativa (não chama o modelo)
-cd mod/habblaud && claude plugin test                # testes do mod (tests/*.test.ts), sem sessão, login nem rede
-cd mod/habblaud-mensagens && claude plugin test      # idem para o plugin de mensagens
-claude plugin validate --strict mod/habblaud         # análise estática + manifesto (idem para as outras pastas e .)
-npx tsc -p mod/habblaud                              # tipos (depois de carregar o mod uma vez com --plugin-dir)
+claude --plugin-dir mod/habblaud                     # loads the mod in a session, without installing (reloads on save)
+claude -p "/habblaud" --plugin-dir mod/habblaud      # tests the command without an interactive session (does not call the model)
+cd mod/habblaud && claude plugin test                # mod tests (tests/*.test.ts), without a session, login or network
+cd mod/habblaud-mensagens && claude plugin test      # same for the messages plugin
+claude plugin validate --strict mod/habblaud         # static analysis + manifest (same for the other folders and .)
+npx tsc -p mod/habblaud                              # types (after loading the mod once with --plugin-dir)
 ```
 
-Ao carregar um mod, o Claude Code grava os tipos da versão instalada em `<pasta>/.claude-plugin/types/` e um
-`<pasta>/tsconfig.json` que os estende; os dois são gerados e ficam fora do git (`mod/.gitignore`). Os testes dos
-mods importam `claude-code/testing` e só rodam pelo `claude plugin test`: o `npm test` (vitest) e o
-`npm run typecheck` não olham esta pasta.
+When loading a mod, Claude Code writes the types of the installed version to `<folder>/.claude-plugin/types/` and a
+`<folder>/tsconfig.json` that extends them; both are generated and kept out of git (`mod/.gitignore`). The mod tests
+import `claude-code/testing` and only run through `claude plugin test`: `npm test` (vitest) and `npm run typecheck` do
+not look at this folder.

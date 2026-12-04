@@ -37,6 +37,12 @@ import { ClaudeWatcher } from './sources/watcher';
 import { discoverCodexDirs } from './sources/codex/accounts';
 import { CodexHistory } from './sources/codex/history';
 import { CodexSource } from './sources/codex/source';
+import { OpencodeSource, serviceFile as opencodeServiceFile, mirrorDirOf as opencodeMirrorDir } from './sources/opencode/source';
+import { OpencodeHistory } from './sources/opencode/history';
+import { createOpencodeSender } from './messages/opencode';
+import { createOpencodeControl } from './spawn/opencode';
+import { OpencodeAsks } from './permissions/opencode';
+import { existsSync as opencodeExists } from 'node:fs';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -45,7 +51,6 @@ import { createCliRunner, createOpener, SpawnService } from './spawn/spawn';
 import { runnableClaudeBin } from './claude-bin';
 import { AttachmentStore } from './spawn/attachments';
 import { recentFolders } from './spawn/folders';
-import { isDemoId } from '../shared/timeline';
 import { DictationService } from './dictation/dictation';
 import { createWhisperTranscriber, findWhisper } from './dictation/whisper';
 import { DeliveryIndex } from './deliveries/deliveries';
@@ -138,6 +143,11 @@ const agents = new SourceSet([claude]);
 const codexDirs = config.codex ? discoverCodexDirs(process.env, config.home) : [];
 const codex = codexDirs.length ? new CodexSource({ accounts, office, dirs: codexDirs, env: process.env, home: config.home }) : undefined;
 if (codex) agents.add(codex);
+// infiniacode / opencode v2 (sources/opencode/): polls the background service; on when its service.json exists,
+// HABBLAUD_OPENCODE=0 turns it off. Read-only.
+const opencodeOff = ['0', 'false', 'off', 'no'].includes((process.env.HABBLAUD_OPENCODE ?? '').trim().toLowerCase());
+if (!opencodeOff && opencodeExists(opencodeServiceFile(process.env, config.home)))
+  agents.add(new OpencodeSource({ accounts, office, home: config.home, env: process.env }));
 // Eventos dos hooks do Codex (POST /api/codex/events, mod/habblaud-codex/hook.mjs): vão para a fonte do Codex ao vivo
 // (CodexLive); sem ela (nenhuma pasta do Codex ou HABBLAUD_CODEX=0) a rota responde {ok: false}.
 const codexLive: CodexLive | undefined = codex;
@@ -196,6 +206,9 @@ const history = config.terminal
   ? new HistorySet([new SessionHistory({ accounts: () => accounts.entries(), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) })])
   : undefined;
 if (history && codex) history.add(new CodexHistory({ accounts: () => accounts.entriesOf('codex'), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
+// L4: infiniacode sessions (mirror files) in the history too.
+if (history && agents.of('opencode'))
+  history.add(new OpencodeHistory({ dir: opencodeMirrorDir(process.env, config.home), account: () => accounts.entriesOf('opencode')[0]?.id, openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
 // Entregas: o fim de cada pedido, lido dos transcripts do histórico (mesma trava do terminal). Os arquivos entregues
 // são lidos aqui (Node, ou pasta de conta montada no Docker) ou pelo auxiliar do host.
 const deliveries = history
@@ -238,11 +251,11 @@ const permissions = config.terminal
       transcriptPathOf: (id) => claude.transcriptPathOf(id),
       // Pedidos do hook do Codex: a conta pela pasta CODEX_HOME que ele manda.
       codexAccount: (account, codexHome) => codexAccountOf(accounts.entriesOf('codex'), account, codexHome),
-      demoDecide: (id, d) => office.decideDemoPermission(id, d),
-      demoDetail: (id) => office.demoPermission(id),
     })
   : undefined;
 late.permissions = permissions;
+// infiniacode questions/permissions answered from the office: the bridge plays the hook (permissions/opencode.ts).
+const opencodeAsks = permissions && agents.of('opencode') ? new OpencodeAsks({ registry: permissions, serviceFile: opencodeServiceFile(process.env, config.home) }) : undefined;
 // Mensagens pelo escritório (plugin habblaud-mensagens): entram na sessão como se você as tivesse digitado, então
 // seguem a mesma trava (e HABBLAUD_MENSAGENS=0 desliga só elas). Ao Codex vão por `codex queue` (messages/codex.ts):
 // fora do Docker o próprio servidor roda o comando (HABBLAUD_CODEX_BIN ou `codex` do PATH); no Docker, o auxiliar do
@@ -255,7 +268,8 @@ const ptyOptIn = isTruthy(ptyFlag);
 // Novo agente pelo escritório (sessão do Claude Code em segundo plano, ou a tela do app do Claude preenchida): a
 // liberação acima mais a trava das mensagens. No Docker, quem roda é o auxiliar do host (npm run codex:bridge).
 const spawnOn = config.messages && ptyOptIn;
-const attachments = spawnOn ? new AttachmentStore() : undefined;
+// Os anexos servem ao "Novo agente" do Claude Code e, pelo mesmo depósito, ao do infiniacode (/api/opencode/attachments).
+const attachments = spawnOn || agents.of('opencode') ? new AttachmentStore() : undefined;
 const spawnBin = config.inDocker ? undefined : runnableClaudeBin(process.env);
 const spawn = spawnOn
   ? new SpawnService(config.inDocker ? { attachments } : { opener: createOpener(), cli: spawnBin ? createCliRunner(spawnBin) : undefined, attachments })
@@ -268,12 +282,12 @@ const dictation = config.messages
 const messages = config.messages
   ? new MessageRegistry({
       office,
-      demoAgent: (id) => office.demoAgent(id),
-      demoDeliver: (id, text) => office.deliverDemoMessage(id, text),
       codex: {
         run: codexBin ? createCodexQueueRunner(codexBin) : undefined,
         homeOf: (account) => accounts.entriesOf('codex').find((e) => e.id === account)?.detected.configDir,
       },
+      // infiniacode / opencode: straight to the service API (no plugin), when its source is on.
+      opencode: agents.of('opencode') ? { send: createOpencodeSender(opencodeServiceFile(process.env, config.home)) } : undefined,
     })
   : undefined;
 late.messages = messages;
@@ -316,7 +330,6 @@ const ptys = spawnPty
 late.ptys = ptys;
 late.ptyOff = ptyOff;
 
-if (config.demo) office.setDemo(true);
 // As fontes síncronas (a do Claude Code) terminam o boot aqui, antes de o hub começar a transmitir.
 void agents.start();
 accounts.start();
@@ -326,6 +339,10 @@ if (timeline) {
   timeline.ingest(hub.current());
 }
 permissions?.start();
+opencodeAsks?.start();
+// M4: the source reads pending permissions from the bridge instead of fetching them again.
+const opencodeSrc = agents.of('opencode') as OpencodeSource | undefined;
+if (opencodeSrc && opencodeAsks) opencodeSrc.pendingOf = (sid) => opencodeAsks.waitingFor(sid);
 messages?.start();
 stats.start();
 updates.start();
@@ -364,11 +381,12 @@ const api = createApiHandler({
   dictation,
   deliveries,
   files: deliveryFiles,
+  opencodeControl: agents.of('opencode') ? createOpencodeControl(opencodeServiceFile(process.env, config.home)) : undefined,
   spawnFolders: async () => {
     const snap = hub.current();
     const last = new Map<string, number>();
     for (const a of snap.agents) last.set(a.roomId, Math.max(last.get(a.roomId) ?? 0, a.lastEventAt ?? 0));
-    const rooms = snap.rooms.filter((r) => !isDemoId(r.id)).map((r) => ({ path: r.path, lastAt: last.get(r.id) ?? 0 }));
+    const rooms = snap.rooms.map((r) => ({ path: r.path, lastAt: last.get(r.id) ?? 0 }));
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,
@@ -491,7 +509,6 @@ server.listen(config.port, config.host, () => {
   } else {
     log.info(tr('   Codex: {0}.', [config.codex ? tr('nenhuma pasta do Codex encontrada (defina HABBLAUD_CODEX_DIRS)') : tr('desligado (HABBLAUD_CODEX=0)')]));
   }
-  if (office.isDemo()) log.info(tr('   Modo demonstração ligado (agentes simulados misturados aos reais).'));
   if (config.terminal) log.info(tr('   Terminal: ligado (acesso só local).'));
   else log.info(tr('   Terminal: desligado ({0}).', [terminalOffReason(process.env, config.host, config.inDocker)]));
   log.info(ptys ? tr('   Terminal interativo: ligado ({0}).', [claudeBin]) : tr('   Terminal interativo: {0}.', [ptyOff ?? tr('desligado')]));
@@ -546,6 +563,7 @@ function shutdown(signal: string): void {
   log.info(tr('Encerrando ({0})…', [signal]));
   clearInterval(ticker);
   stats.stop();
+  opencodeAsks?.stop();
   agents.stop();
   accounts.stop();
   hub.stop();

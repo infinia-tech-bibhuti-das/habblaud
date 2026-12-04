@@ -8,7 +8,6 @@ import {
   type DayStats,
   type HourDayStats,
   type RoomDayStats,
-  type StatsSource,
   type StatusMs,
   type TimedStatus,
   type WaitDayStats,
@@ -345,9 +344,8 @@ export function dayLabel(day: string, today: string): string {
   return weekdayFmt.format(t);
 }
 
-export function statsUrl(day: string, tz: string, source?: StatsSource): string {
+export function statsUrl(day: string, tz: string): string {
   const q = new URLSearchParams({ day, tz });
-  if (source) q.set('source', source);
   return `/api/stats?${q}`;
 }
 

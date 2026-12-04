@@ -1,6 +1,6 @@
 // Respostas às perguntas do AskUserQuestion pelo escritório (decisão `answer` de POST /api/permissions/:id/decision):
 // conferência contra as perguntas do pedido e o resumo para a linha do tempo. Código puro, usado pelo servidor
-// (server/permissions/registry.ts), pelo simulador do demo e pela página (cartão de resposta).
+// (server/permissions/registry.ts) e pela página (cartão de resposta).
 import { maskSecrets, truncate } from './activity';
 import type { AskQuestion, PermissionAnswer } from './types';
 import { tr } from './i18n';

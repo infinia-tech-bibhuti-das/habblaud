@@ -7736,6 +7736,58 @@ html.is-replay #world {
   min-height: 84px;
 }
 
+.ui-spawn__commands {
+  margin: 4px 0 0;
+  padding: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-bg-soft);
+}
+
+.ui-spawn__commands[hidden] {
+  display: none;
+}
+
+.ui-spawn__command {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ui-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ui-spawn__command:hover,
+.ui-spawn__command.is-on {
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+}
+
+.ui-spawn__command-name {
+  flex: 0 0 auto;
+  font: 600 12.5px/1.2 var(--font-px);
+  color: var(--ui-accent);
+}
+
+.ui-spawn__command-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+
 .ui-spawn__go {
   margin-top: 10px;
   width: 100%;
@@ -11147,3 +11199,30 @@ html.is-replay #world {
 .ui-world-chip__visitors[hidden] {
   display: none;
 }
+
+/* Fork: staff bar (On-board / Off-board employee) in place of the usage cards. */
+.ui-staff { margin-left: 0; flex: 1 1 auto; min-width: 0; }
+.ui-staff__btn { cursor: pointer; text-align: left; font: inherit; color: inherit; flex: 1 1 0; width: auto; min-width: 0; max-width: 340px; }
+.ui-staff__btn:hover { border-color: var(--ui-line-strong); background: var(--ui-bg-soft); }
+.ui-staff__btn:first-child { --acc: #3ccf7a; }
+.ui-staff__btn:last-child { --acc: #e8735a; }
+.ui-staff__icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; font-size: 17px;
+  background: color-mix(in srgb, var(--acc) 30%, transparent); }
+.ui-staff__text { display: flex; flex-direction: column; min-width: 0; }
+.ui-staff__title { font-weight: 700; white-space: nowrap; }
+.ui-staff__sub { font-size: 12px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-staff__list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.ui-staff__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ui-staff__who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Fork: "+ Other folder" and "Browse…" side by side. */
+.ui-spawn__other-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+
+/* Fork: infiniacode session card in the agent details (same look as the title box). */
+.ui-session { margin-top: 8px; padding: 6px 8px 8px 10px; border-radius: 8px; background: var(--ui-bg-soft);
+  border-left: 2px solid #00b4d8; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ui-session__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ui-session__label { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ui-text-muted, #8b98a9); }
+.ui-session__actions { display: flex; gap: 2px; }
+.ui-session__id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #c9d1e2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; user-select: all; }

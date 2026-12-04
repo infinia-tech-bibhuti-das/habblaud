@@ -1,6 +1,6 @@
 // "Onde foi meu dia": estatísticas do dia (tempo por status, contagens, tokens, custo e esperas).
-// Código puro (sem Node nem DOM): o servidor acumula e persiste (server/history/daystats.ts) e o navegador
-// reaproveita a mesma lógica no ?mock=1 (ui/daystats.ts). O protocolo de GET /api/stats também mora aqui.
+// Código puro (sem Node nem DOM): o servidor acumula e persiste (server/history/daystats.ts). O protocolo de
+// GET /api/stats também mora aqui.
 //
 // Como acumula: a cada amostra (~1 s) o rastreador (StatsTracker) olha os agentes do escritório e integra, por
 // agente, o tempo desde a amostra anterior no status em que ele estava, partindo o intervalo em `statusSince`
@@ -124,14 +124,8 @@ export interface DayStats {
   waits: WaitDayStats[];
 }
 
-/** 'real' = sessões de verdade (persistidas); 'demo' = agentes do modo demonstração (fictícios, só em memória). */
-export type StatsSource = 'real' | 'demo';
-
-/** Resposta de GET /api/stats?day=AAAA-MM-DD&tz=<IANA>&source=real|demo */
+/** Resposta de GET /api/stats?day=AAAA-MM-DD&tz=<IANA> */
 export interface DayStatsResponse {
-  source: StatsSource;
-  /** O modo demonstração está ligado (dá para pedir source=demo). */
-  demoAvailable: boolean;
   /** Hoje (AAAA-MM-DD) no fuso da consulta. */
   today: string;
   serverTime: number;
@@ -142,11 +136,8 @@ export interface DayStatsResponse {
 export interface StatsDaysResponse {
   tz: string;
   today: string;
-  /** Dias com dados reais (mais recente primeiro; hoje sempre aparece). */
+  /** Dias com dados (mais recente primeiro; hoje sempre aparece). */
   days: string[];
-  demoAvailable: boolean;
-  /** Dias com dados do demo (só com o demo ligado). */
-  demoDays?: string[];
 }
 
 // ------------------------------------------------------------------ números
@@ -656,7 +647,7 @@ export class StatsBook {
     if (m && (!cur || cur.name !== m.name || cur.short !== m.short || cur.color !== m.color)) day.accounts.set(ref.account, { ...m });
   }
 
-  /** Soma `ms` de `status` na hora que começa em `hour` (sem partir: o demo usa para montar horas inteiras). */
+  /** Soma `ms` de `status` na hora que começa em `hour` (sem partir). */
   addMsAt(ref: AgentRef, status: TimedStatus, hour: number, ms: number, at = hour): void {
     if (!(ms > 0)) return;
     const { day, b } = this.slot(hour);

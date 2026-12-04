@@ -72,7 +72,6 @@ describe('formatação', () => {
     expect(dayLabel('2026-10-01', '2026-10-08')).toMatch(/^qui\.?, 01\/10$/);
     expect(dayLabel('2026-09-30', '2026-10-01')).toBe('Ontem');
     expect(statsUrl('2026-10-08', 'America/Sao_Paulo')).toBe('/api/stats?day=2026-10-08&tz=America%2FSao_Paulo');
-    expect(statsUrl('2026-10-08', 'UTC', 'demo')).toBe('/api/stats?day=2026-10-08&tz=UTC&source=demo');
     expect(daysUrl('UTC')).toBe('/api/stats/days?tz=UTC');
     expect(shouldRefresh(true, '2026-10-08', '2026-10-08')).toBe(true);
     expect(shouldRefresh(true, '2026-10-07', '2026-10-08')).toBe(false);

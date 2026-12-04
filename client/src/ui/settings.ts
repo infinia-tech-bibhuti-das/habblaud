@@ -1,4 +1,4 @@
-// Configurações (popover): opções do escritório, avisos, modo demonstração e Sobre (versão). O Habblaud World tem a
+// Configurações (popover): opções do escritório, avisos e Sobre (versão). O Habblaud World tem a
 // janela própria (ui/world/world-dialog.ts); daqui só sai a dica do tema em Aparência, que também vai para o prédio.
 import { access, remoteLogout } from '../net/access';
 import type { UiComponent, UiContext } from './context';
@@ -84,19 +84,17 @@ export function segmented<T extends string>(label: string, options: readonly [T,
 
 export class SettingsPopover implements UiComponent {
   readonly el: HTMLElement;
-  private switches = new Map<BoolPref | 'demo', SwitchRefs>();
+  private switches = new Map<BoolPref, SwitchRefs>();
   private bubbles: ReturnType<typeof segmented<UiPrefs['bubbles']>>;
   private liveliness: ReturnType<typeof segmented<UiPrefs['liveliness']>>;
   private daylight: ReturnType<typeof segmented<UiPrefs['daylight']>>;
   private theme: ReturnType<typeof segmented<UiPrefs['theme']>>;
   private language: ReturnType<typeof segmented<LanguageChoice>>;
   private soundGroup: SoundSettingsGroup;
-  private demoGroup: HTMLElement;
   /** Só na página do celular (porta remota com login): sair deste aparelho. */
   private remoteGroup: HTMLElement;
   private logoutBtn: HTMLButtonElement;
   private about: AboutGroup;
-  private demoBusy = false;
   private anchor: HTMLElement | null = null;
 
   constructor(
@@ -106,7 +104,7 @@ export class SettingsPopover implements UiComponent {
     /** A janela do Habblaud World: a dica do tema em Aparência e o envio do tema ao prédio. */
     private readonly world: WorldThemeLink,
   ) {
-    const sw = (key: BoolPref | 'demo', label: string, hint: string, onToggle: () => void) => {
+    const sw = (key: BoolPref, label: string, hint: string, onToggle: () => void) => {
       const r = switchRow(label, hint, onToggle);
       this.switches.set(key, r);
       return r.row;
@@ -163,13 +161,6 @@ export class SettingsPopover implements UiComponent {
       h('span', { class: 'ui-set__hint', text: tr('Os textos das atividades vêm do servidor: seguem HABBLAUD_LANG ou o idioma do sistema onde o Habblaud roda (o inglês, só com HABBLAUD_LANG=en).') }),
     );
 
-    this.demoGroup = h(
-      'div',
-      { class: 'ui-set-group' },
-      h('h3', { text: tr('Dados') }),
-      sw('demo', tr('Modo demonstração'), tr('Coloca agentes fictícios no escritório, junto com os reais.'), () => void this.toggleDemo()),
-    );
-
     this.logoutBtn = h('button', { class: 'ui-btn', type: 'button', text: tr('Sair'), on: { click: () => void this.logout() } }) as HTMLButtonElement;
     this.remoteGroup = h(
       'div',
@@ -214,7 +205,6 @@ export class SettingsPopover implements UiComponent {
       ),
       this.soundGroup.el,
       h('div', { class: 'ui-set-group' }, h('h3', { text: tr('Idioma') }), this.language.row),
-      this.demoGroup,
       this.remoteGroup,
       this.about.el,
     );
@@ -277,9 +267,7 @@ export class SettingsPopover implements UiComponent {
   render(): void {
     const p = this.ctx.prefs;
     for (const [key, r] of this.switches) {
-      const on = key === 'demo' ? !!this.ctx.store.liveSnapshot?.meta.demo : p[key];
-      setAttr(r.btn, 'aria-checked', String(on));
-      r.btn.disabled = key === 'demo' && this.demoBusy;
+      setAttr(r.btn, 'aria-checked', String(p[key]));
     }
     this.bubbles.set(p.bubbles);
     this.liveliness.set(p.liveliness);
@@ -287,7 +275,6 @@ export class SettingsPopover implements UiComponent {
     this.theme.set(p.theme);
     this.language.set(savedLanguage());
     this.soundGroup.render();
-    setHidden(this.demoGroup, this.ctx.store.mock || access().remote);
     setHidden(this.remoteGroup, !access().remote);
     this.about.render();
 
@@ -311,21 +298,5 @@ export class SettingsPopover implements UiComponent {
     const state = await this.notifier.enableBrowserNotifications();
     this.ctx.updatePrefs({ browserNotifications: state === 'granted' });
     if (state === 'denied') this.ctx.announce(tr('Notificações bloqueadas pelo navegador.'));
-  }
-
-  private async toggleDemo(): Promise<void> {
-    if (this.demoBusy) return;
-    this.demoBusy = true;
-    this.render();
-    const enable = !this.ctx.store.snapshot?.meta.demo;
-    try {
-      const ok = await this.ctx.store.setDemo(enable);
-      this.ctx.announce(ok ? (enable ? tr('Modo demonstração ligado.') : tr('Modo demonstração desligado.')) : tr('Não foi possível mudar o modo demonstração.'));
-    } catch {
-      this.ctx.announce(tr('Não foi possível falar com o servidor.'));
-    } finally {
-      this.demoBusy = false;
-      this.ctx.invalidate();
-    }
   }
 }

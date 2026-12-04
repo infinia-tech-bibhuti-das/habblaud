@@ -1,10 +1,12 @@
 // O social leve no escritório (Fase 5): o "Enquanto você estava fora" (contagens, carimbos, a frase), as batidas novas
-// sem avisar o que já tinha acontecido, o "❤️ N hoje" do chip, a leitura do status (bloqueados, resumo, código) e o
-// FakeWorldApi (resumo visto, desbloquear sem conexão, batidas com o opt-in).
+// sem avisar o que já tinha acontecido, o "❤️ N hoje" do chip e a leitura do status (bloqueados, resumo, código).
 import { describe, expect, it } from 'vitest';
-import { FakeWorldApi, FAKE_SUMMARY, parseBuildingMeta, parseWorldStatus } from '../../net/world';
+import { parseBuildingMeta, parseWorldStatus } from '../../net/world';
 import { awaySummaryView, dayLabel, likesTodayChip, newKnocks, summaryKey } from './away-summary';
 import { DEFAULT_VISIBILITY, VISIBILITY_SWITCHES } from './world-model';
+
+/** Resumo de exemplo para os testes. */
+const FAKE_SUMMARY = { since: '2026-10-14', visits: 5, likes: 12, stamps: [{ stampId: 'star' as const, count: 2 }] };
 
 describe('Enquanto você estava fora', () => {
   it('as três contagens, os carimbos (mais recebidos primeiro) e a frase', () => {
@@ -73,41 +75,3 @@ describe('status e meta do prédio (Fase 5)', () => {
   });
 });
 
-describe('FakeWorldApi: o social do modo demonstração', () => {
-  it('resumo até "Ok, vi"; meta só com o sim/não; código e bloqueados no status', async () => {
-    let t = 1_000_000;
-    const api = new FakeWorldApi({ state: 'approved', delayMs: 0, now: () => t });
-    expect(api.meta().building).toMatchObject({ likesToday: 3, awaySummary: true });
-    expect(api.meta().building).not.toHaveProperty('summary');
-    const st = await api.status();
-    expect(st.ok && st.data.building).toMatchObject({ code: 'HB-4F2K', summary: FAKE_SUMMARY });
-    expect(st.ok && st.data.blocked?.length).toBe(2);
-    expect((await api.summarySeen()).ok).toBe(true);
-    expect(api.meta().building?.awaySummary).toBeUndefined();
-    t += 120_000;
-    expect(api.meta().building?.likesToday).toBe(5);
-  });
-
-  it('desbloquear: some da lista; pausado (sem conexão), not_connected', async () => {
-    const api = new FakeWorldApi({ state: 'approved', delayMs: 0 });
-    expect((await api.unblock('p_spam')).ok).toBe(true);
-    const st = await api.status();
-    expect(st.ok && st.data.blocked?.map((p) => p.id)).toEqual(['p_troll']);
-    await api.pause();
-    expect(await api.unblock('p_troll')).toMatchObject({ ok: false, code: 'not_connected' });
-  });
-
-  it('batidas só com o opt-in: a primeira 8 s depois de ligar, e uma a cada 45 s', async () => {
-    let t = 1_000_000;
-    const api = new FakeWorldApi({ state: 'approved', delayMs: 0, now: () => t });
-    t += 60_000;
-    expect(api.meta().building?.knocks).toBeUndefined();
-    await api.saveVisibility({ ...DEFAULT_VISIBILITY, knocks: true });
-    t += 7_000;
-    expect(api.meta().building?.knocks).toBeUndefined();
-    t += 2_000;
-    expect(api.meta().building?.knocks).toBe(1);
-    t += 45_000;
-    expect(api.meta().building?.knocks).toBe(2);
-  });
-});

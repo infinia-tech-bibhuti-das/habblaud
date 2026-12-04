@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfficeSnapshot } from '../../../shared/types';
-import { mockOptionsFrom, OfficeStore, pageBuild, reconnectDelay, type EventSourceLike } from './store';
+import { OfficeStore, pageBuild, reconnectDelay, type EventSourceLike } from './store';
 
 /** EventSource falso: o teste dispara open/error e muda o readyState. */
 class FakeSource implements EventSourceLike {
@@ -33,28 +33,6 @@ class FakeSource implements EventSourceLike {
     this.fire('error');
   }
 }
-
-describe('mockOptionsFrom', () => {
-  it('usa os padrões sem parâmetros', () => {
-    expect(mockOptionsFrom('')).toEqual({ speed: 1, sessions: 4 });
-  });
-
-  it('aceita sessions=0 (escritório vazio)', () => {
-    expect(mockOptionsFrom('?mock=1&sessions=0').sessions).toBe(0);
-  });
-
-  it('ignora valores inválidos e limita os exagerados', () => {
-    expect(mockOptionsFrom('?sessions=abc&speed=-2')).toEqual({ speed: 1, sessions: 4 });
-    expect(mockOptionsFrom('?sessions=&speed=')).toEqual({ speed: 1, sessions: 4 });
-    expect(mockOptionsFrom('?sessions=6.7&speed=2')).toEqual({ speed: 2, sessions: 6 });
-    expect(mockOptionsFrom('?sessions=999&speed=999')).toEqual({ speed: 50, sessions: 40 });
-  });
-
-  it('para capturas de tela: semente fixa e o Codex sem cota', () => {
-    expect(mockOptionsFrom('?mock=1&seed=7&noquota=1')).toEqual({ speed: 1, sessions: 4, seed: 7, codexNoQuota: true });
-    expect(mockOptionsFrom('?seed=-1&noquota=0')).toEqual({ speed: 1, sessions: 4 });
-  });
-});
 
 describe('reconnectDelay', () => {
   it('dobra a cada tentativa até 30 s', () => {
@@ -214,7 +192,7 @@ const snap = (rev: number, build?: string): OfficeSnapshot => ({
   rooms: [],
   agents: [],
   accounts: [],
-  meta: { demo: false, sources: [], startedAt: 1, version: '0.1.0', build },
+  meta: { sources: [], startedAt: 1, version: '0.1.0', build },
 });
 
 describe('detecção de versão nova', () => {
@@ -238,18 +216,15 @@ describe('detecção de versão nova', () => {
     expect(seen).toEqual(['main-velho->main-novo']);
   });
 
-  it('não avisa sem build no servidor, no modo dev nem no mock', () => {
+  it('não avisa sem build no servidor nem no modo dev', () => {
     const dev = new OfficeStore();
     dev.pageBuildId = undefined;
-    const mock = new OfficeStore({ mock: true });
-    mock.pageBuildId = 'main-velho';
     const semBuild = new OfficeStore();
     semBuild.pageBuildId = 'main-velho';
     let count = 0;
-    for (const s of [dev, mock, semBuild]) s.on('update', () => count++);
+    for (const s of [dev, semBuild]) s.on('update', () => count++);
     const apply = (s: OfficeStore, x: OfficeSnapshot) => (s as unknown as { applySnapshot(s: OfficeSnapshot): void }).applySnapshot(x);
     apply(dev, snap(1, 'main-novo'));
-    apply(mock, snap(1, 'main-novo'));
     apply(semBuild, snap(1));
     expect(count).toBe(0);
   });
@@ -312,15 +287,12 @@ describe('personagem do projeto (store)', () => {
     expect(await store.saveCharacter('.claude:1', { name: 'Ana', seed: 1, parts: {} })).toBeUndefined();
   });
 
-  it('resetCharacter: DELETE com corpo JSON; sem conexão vira mensagem; no mock não chama a rede', async () => {
+  it('resetCharacter: DELETE com corpo JSON; sem conexão vira mensagem', async () => {
     const fetchMock = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     expect(await new OfficeStore().resetCharacter('a')).toBeUndefined();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/agents/a/character', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     fetchMock.mockRejectedValueOnce(new TypeError('failed to fetch'));
     expect(await new OfficeStore().resetCharacter('a')).toBe('Sem conexão com o Habblaud.');
-    const calls = fetchMock.mock.calls.length;
-    expect(await new OfficeStore({ mock: true }).resetCharacter('a')).toMatch(/ao vivo/);
-    expect(fetchMock.mock.calls.length).toBe(calls);
   });
 });

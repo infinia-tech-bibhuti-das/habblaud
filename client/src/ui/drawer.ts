@@ -82,7 +82,7 @@ function copyButton(getText: () => string, label: string): HTMLButtonElement {
     setTitle(b, ok ? tr('Copiado!') : tr('Não foi possível copiar'));
     setTimeout(() => {
       b.classList.remove('is-done');
-      b.innerHTML = ICONS.copy;
+      b.innerHTML = b.classList.contains('ui-session__term') ? ICONS.terminal : ICONS.copy;
       setTitle(b, label);
     }, 1400);
   }, 'ui-icon-btn--sm');
@@ -214,6 +214,12 @@ class AgentView {
   private statusText: HTMLElement;
   private statusSince: HTMLElement;
   private followBtn: HTMLButtonElement;
+  private sessionRow!: HTMLElement;
+  private sessionId!: HTMLElement;
+  /** infiniacode only: off-board (interrupt + archive the session). Two clicks. */
+  private offBtn!: HTMLButtonElement;
+  private offConfirm = false;
+  private offTimer?: number;
   private termBtn: HTMLButtonElement;
   private termLabel: HTMLElement;
   /** Por que o terminal não abre: no celular não há hover para ler o title, então o toque mostra o motivo aqui. */
@@ -274,6 +280,24 @@ class AgentView {
     this.name = h('h2', { class: 'ui-hero__name' });
     this.role = h('span', { class: 'ui-role' });
     this.title = h('p', { class: 'ui-hero__title' });
+    // Fork: infiniacode session id + the command that opens it in a terminal (copy buttons).
+    this.sessionId = h('code', { class: 'ui-session__id' });
+    const termCmd = () => (this.last ? `cd ${JSON.stringify(this.ctx.store.room(this.last.roomId)?.path ?? '.')} && infiniacode --session ${this.last.sessionId}` : '');
+    // One card in the same style as the title box: label + two icon buttons on top, the id below.
+    const cmdBtn = copyButton(termCmd, tr('Copiar comando do terminal'));
+    cmdBtn.innerHTML = ICONS.terminal;
+    cmdBtn.classList.add('ui-session__term');
+    this.sessionRow = h(
+      'div',
+      { class: 'ui-session', hidden: true },
+      h(
+        'div',
+        { class: 'ui-session__head' },
+        h('span', { class: 'ui-session__label', text: tr('Sessão') }),
+        h('span', { class: 'ui-session__actions' }, copyButton(() => this.last?.sessionId ?? '', tr('Copiar o id da sessão')), cmdBtn),
+      ),
+      this.sessionId,
+    );
     this.accChip = createAccountChip('md');
     this.accName = h('span', { class: 'ui-hero__acc-name' });
     this.accProv = createProviderTag('ui-prov--xs');
@@ -303,7 +327,7 @@ class AgentView {
       'div',
       { class: 'ui-status' },
       h('span', { class: 'ui-status__label' }, this.dot, this.statusText, this.statusSince),
-      h('span', { class: 'ui-status__actions' }, this.followBtn, centerBtn),
+      h('span', { class: 'ui-status__actions' }, this.followBtn, centerBtn, this.makeOffBtn()),
     );
 
     // Terminal: a conversa da sessão como o Claude Code mostra, ao vivo (só com acesso local).
@@ -409,6 +433,7 @@ class AgentView {
       h('div', { class: 'ui-hero' }, this.avatar, heroText),
       this.character.el,
       this.title,
+      this.sessionRow,
       this.gone,
       statusRow,
       this.termBtn,
@@ -521,6 +546,53 @@ class AgentView {
     this.ctx.invalidate();
   }
 
+  private makeOffBtn(): HTMLButtonElement {
+    this.offBtn = h('button', {
+      class: 'ui-btn',
+      type: 'button',
+      title: tr('Desligar: para o que esta sessão do infiniacode está fazendo e a arquiva (dá para restaurar no infiniacode)'),
+      text: tr('Desligar'),
+      hidden: true,
+      on: { click: () => void this.offboard() },
+    });
+    return this.offBtn;
+  }
+
+  private async offboard(): Promise<void> {
+    const a = this.last;
+    if (!a) return;
+    if (!this.offConfirm) {
+      this.offConfirm = true;
+      setText(this.offBtn, tr('Confirmar desligamento?'));
+      this.offBtn.classList.add('is-on');
+      window.clearTimeout(this.offTimer);
+      this.offTimer = window.setTimeout(() => {
+        this.offConfirm = false;
+        setText(this.offBtn, tr('Desligar'));
+        this.offBtn.classList.remove('is-on');
+      }, 4000);
+      return;
+    }
+    window.clearTimeout(this.offTimer);
+    this.offConfirm = false;
+    this.offBtn.disabled = true;
+    setText(this.offBtn, tr('Desligando…'));
+    try {
+      const res = await fetch(`/api/opencode/agents/${encodeURIComponent(a.sessionId)}/stop`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      setText(this.offBtn, tr('Desligado'));
+      this.ctx.announce(tr('{0} foi desligado.', [a.name]));
+    } catch (err) {
+      setText(this.offBtn, tr('Falhou'));
+      this.offBtn.title = (err as Error).message;
+    } finally {
+      this.offBtn.disabled = false;
+      this.offBtn.classList.remove('is-on');
+      window.setTimeout(() => setText(this.offBtn, tr('Desligar')), 5000);
+    }
+  }
+
   render(): void {
     const live = this.ctx.agent(this.id);
     if (live) this.last = live;
@@ -540,6 +612,9 @@ class AgentView {
     setVariant(this.role, 'ui-role--', a.kind);
     setText(this.title, a.title ?? '');
     setHidden(this.title, !a.title);
+    const ic = a.provider === 'opencode';
+    setHidden(this.sessionRow, !ic);
+    if (ic) setText(this.sessionId, a.sessionId);
     setTitle(this.title, a.title ?? '');
     updateAccountChip(this.accChip, account, a.account, a.provider);
     setText(this.accName, account?.name ?? a.account);
@@ -566,6 +641,7 @@ class AgentView {
     setAttr(this.followBtn, 'aria-pressed', String(following));
     this.followBtn.classList.toggle('is-on', following);
     this.renderTerminalButton(!!live);
+    setHidden(this.offBtn, !(live && a.provider === 'opencode' && a.kind === 'main' && access().opencodeSpawn && !this.ctx.store.replaying));
 
     // Alerta.
     const waiting = a.status === 'waiting' && !!live;
@@ -583,7 +659,7 @@ class AgentView {
     // Sem o pedido no escritório: dá para responder por aqui com o plugin (só com a trava local, como o cartão). O Codex
     // não responde perguntas pelo escritório.
     const answerable =
-      !codex && !!asking?.questions?.length && !this.perm.visible && !this.ctx.store.mock && !!this.ctx.store.snapshot?.meta.terminal && access().permissions;
+      !codex && !!asking?.questions?.length && !this.perm.visible && !!this.ctx.store.snapshot?.meta.terminal && access().permissions;
     setHidden(this.alertAnswerHint, !answerable);
 
     // Esperando o shell.
@@ -814,6 +890,8 @@ class RoomView {
   private feed: KeyedList<FeedItem>;
   private feedSec: ReturnType<typeof section>;
   private newBtn: HTMLButtonElement;
+  /** Fork: On-board employee straight into this room's folder. */
+  private onboardBtn: HTMLButtonElement;
   private newMsg: HTMLElement;
 
   constructor(
@@ -821,6 +899,13 @@ class RoomView {
     private pty: PtyControl,
   ) {
     this.newBtn = h('button', { class: 'ui-btn', type: 'button', text: tr('Nova sessão'), title: tr('Abre um Claude Code novo nesta pasta, num terminal interativo'), on: { click: () => this.newSession() } });
+    this.onboardBtn = h('button', {
+      class: 'ui-btn',
+      type: 'button',
+      text: tr('Contratar funcionário'),
+      title: tr('Começa uma sessão nova nesta sala (pasta já escolhida)'),
+      on: { click: () => this.last && ctx.openOnboard?.(this.onboardBtn, this.last.path) },
+    });
     this.newMsg = h('p', { class: 'ui-actions__msg is-error', role: 'status', hidden: true });
     this.swatch = h('span', { class: 'ui-room-hero__swatch', attrs: { 'aria-hidden': 'true' } });
     this.name = h('h2', { class: 'ui-hero__name' });
@@ -881,7 +966,7 @@ class RoomView {
         h('div', { class: 'ui-hero__text' }, h('div', { class: 'ui-room-hero__title' }, this.name, this.renameBtn), h('span', { class: 'ui-copy-row' }, this.path, copyButton(() => this.last?.path ?? '', tr('Copiar caminho')))),
       ),
       this.gone,
-      h('div', { class: 'ui-status' }, accsEl, h('span', { class: 'ui-status__actions' }, this.newBtn, centerBtn)),
+      h('div', { class: 'ui-status' }, accsEl, h('span', { class: 'ui-status__actions' }, this.onboardBtn, this.newBtn, centerBtn)),
       this.newMsg,
       this.agentsSec.el,
       this.tasksSec.el,
@@ -897,7 +982,7 @@ class RoomView {
   private newSession(): void {
     const r = this.last;
     if (!r) return;
-    // Só conta do Claude Code (nem Codex nem demo); sem nenhuma na sala, o servidor usa a padrão.
+    // Só conta do Claude Code (nem Codex); sem nenhuma na sala, o servidor usa a padrão.
     const account = (this.ctx.store.snapshot?.agents ?? []).find((a) => a.roomId === r.id && ptyControllable(a))?.account;
     setHidden(this.newMsg, true);
     this.pty.newSession(r.path, account).catch((err: Error) => {
@@ -931,6 +1016,7 @@ class RoomView {
     setHidden(this.gone, !!live);
     setHidden(this.renameBtn, !live || !canRenameRoom(this.ctx, r.id));
     setHidden(this.newBtn, !this.pty.enabled);
+    setHidden(this.onboardBtn, !((access().spawn || access().opencodeSpawn) && this.last?.path && !this.ctx.store.replaying));
 
     const snap = this.ctx.store.snapshot;
     const agents = (snap?.agents ?? []).filter((a) => a.roomId === r.id);

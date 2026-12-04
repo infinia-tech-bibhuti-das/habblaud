@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DemoSimulator } from '../../../shared/demo/simulator';
 import {
-  compactSnapshot,
-  diffFrames,
-  keyframeOf,
   type TimelineAgent,
   type TimelineFrame,
   type TimelineKeyframe,
@@ -45,10 +41,9 @@ function day(): TimelineRecord[] {
   ];
 }
 
-const view = { includeDemo: true };
 const at = (r: TimelineReplay, t: number) => {
   r.moveTo(t);
-  return r.snapshot(t, view);
+  return r.snapshot(t);
 };
 
 describe('reconstrução do timelapse', () => {
@@ -82,7 +77,7 @@ describe('reconstrução do timelapse', () => {
     expect(at(r, T0 + 5.5 * MIN).agents).toHaveLength(1);
     r.moveTo(T0 + 6.5 * MIN);
     expect(r.isOff(T0 + 6.5 * MIN)).toBe(true);
-    expect(r.snapshot(T0 + 6.5 * MIN, view).agents).toEqual([]);
+    expect(r.snapshot(T0 + 6.5 * MIN).agents).toEqual([]);
     expect(at(r, T0 + 30 * MIN).agents.map((a) => a.id)).toEqual(['caio']);
 
     // Servidor derrubado sem marcar o fim: depois de ~1,5 keyframe sem nada, "sem dados".
@@ -94,85 +89,18 @@ describe('reconstrução do timelapse', () => {
     expect(r2.isOff(T0 + 14 * MIN)).toBe(true);
   });
 
-  it('filtro dos agentes do modo demonstração', () => {
-    const recs: TimelineRecord[] = [
-      key(T0, [ag('ana'), ag('demo:x', { demo: true, roomId: 'demo:/p/app' })], {
-        rooms: [
-          { id: '/p/loja', name: 'loja', path: '/p/loja', slot: 0, seed: 1, createdAt: T0 },
-          { id: 'demo:/p/app', name: 'app', path: '/p/app', slot: 1, seed: 2, createdAt: T0, demo: true },
-        ],
-        accounts: [
-          { id: '.claude', short: 'C', name: 'Conta C', color: '#fff', sessions: 1, usageStatus: 'ok' },
-          { id: 'demo:.claude', short: 'X', name: 'Demo X', color: '#fff', sessions: 1, usageStatus: 'ok', demo: true },
-        ],
-      }),
-    ];
-    const r = new TimelineReplay('2026-10-07', recs);
-    expect([r.hasReal, r.hasDemo]).toEqual([true, true]);
-    r.moveTo(T0);
-    const all = r.snapshot(T0, { includeDemo: true });
-    expect(all.agents).toHaveLength(2);
-    expect(all.meta.demo).toBe(true);
-    const real = r.snapshot(T0, { includeDemo: false });
-    expect(real.agents.map((a) => a.id)).toEqual(['ana']);
-    expect(real.rooms.map((x) => x.id)).toEqual(['/p/loja']);
-    expect(real.accounts.map((x) => x.id)).toEqual(['.claude']);
-    expect(real.meta.demo).toBe(false);
-  });
-
   it('gráfico por minuto e momentos de pico', () => {
     const r = new TimelineReplay('2026-10-07', day());
-    const b = r.buckets(view);
+    const b = r.buckets();
     expect(b[0]).toMatchObject({ at: T0, present: 1, working: 1 });
     expect(b[2]).toMatchObject({ present: 2, working: 2 });
     expect(b[3]).toMatchObject({ waiting: 1 });
     expect(b[10]).toMatchObject({ present: 0 }); // servidor parado
     expect(b[30]).toMatchObject({ present: 1, working: 1 });
-    expect(r.peaks(view)).toEqual([
+    expect(r.peaks()).toEqual([
       { at: T0 + 2 * MIN, working: 2, present: 2 },
       { at: T0 + 30 * MIN, working: 1, present: 1 },
     ]);
   });
 
-  it('confere com o simulador: o snapshot reconstruído é o que foi gravado (em qualquer ordem de busca)', () => {
-    // Grava em memória como o servidor faz (keyframe a cada 5 min, delta a cada ~1 s com mudança).
-    const sim = new DemoSimulator({ seed: 3, speed: 2, sessions: 4 }, T0);
-    const recs: TimelineRecord[] = [];
-    const truth: { at: number; frame: TimelineFrame }[] = [];
-    let written: TimelineFrame | null = null;
-    let lastKey = -Infinity;
-    for (let now = T0; now <= T0 + 40 * MIN; now += 1_000) {
-      sim.tick(now);
-      const frame = compactSnapshot(sim.snapshot(now));
-      if (now - lastKey >= 5 * MIN || !written) {
-        recs.push(keyframeOf(frame, now, 5 * MIN));
-        lastKey = now;
-      } else {
-        const d = diffFrames(written, frame);
-        if (!d) continue;
-        recs.push(JSON.parse(JSON.stringify({ t: 'd', at: now, ...d })));
-      }
-      written = frame;
-      truth.push({ at: now, frame });
-    }
-    const r = new TimelineReplay('2026-10-07', recs);
-    const sequential = new TimelineReplay('2026-10-07', recs);
-    const rng = (() => {
-      let s = 7;
-      return () => ((s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-    })();
-    const ids = (f: TimelineFrame) => [...f.agents.values()].map((a) => `${a.id}|${a.status}|${a.activity?.text ?? ''}|${a.shells?.length ?? 0}`).sort();
-    for (let i = 0; i < 80; i++) {
-      const t = T0 + Math.floor(rng() * 40 * MIN);
-      r.moveTo(t);
-      const got = r.snapshot(t, view).agents.map((a) => `${a.id}|${a.status}|${a.activity?.text ?? ''}|${a.shells?.length ?? 0}`).sort();
-      const exp = truth.filter((x) => x.at <= t).at(-1)!;
-      expect(got, `t=${t - T0}`).toEqual(ids(exp.frame));
-    }
-    for (let t = T0; t <= T0 + 40 * MIN; t += 7_000) {
-      sequential.moveTo(t);
-      const got = sequential.snapshot(t, view).agents.map((a) => `${a.id}|${a.status}|${a.activity?.text ?? ''}|${a.shells?.length ?? 0}`).sort();
-      expect(got).toEqual(ids(truth.filter((x) => x.at <= t).at(-1)!.frame));
-    }
-  });
 });

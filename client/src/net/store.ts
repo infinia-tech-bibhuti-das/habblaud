@@ -1,15 +1,13 @@
-// Estado do escritório no navegador: recebe snapshots/feed/avisos do servidor via SSE
-// (ou do simulador local quando a URL tem ?mock=1) e notifica os assinantes.
+// Estado do escritório no navegador: recebe snapshots/feed/avisos do servidor via SSE e notifica os assinantes.
 // Fonte alternativa (o timelapse, ui/timelapse.ts): pushReplay() publica snapshots reconstruídos e o
 // SSE segue conectado por baixo, com os snapshots ao vivo guardados até o stopReplay().
 // Também cuida da reconexão: quando o navegador desiste do stream (EventSource fechado após erro HTTP,
 // ex.: servidor reiniciando atrás de um proxy), tenta de novo com espera crescente.
 import type { AppearanceParts } from '../../../shared/appearance';
 import type { Activity, AgentDetail, AgentInfo, FeedItem, Notice, OfficeSnapshot, OutboxMessage, PermissionDecision, PermissionRequestInfo, RoomInfo } from '../../../shared/types';
-import { DemoSimulator } from '../../../shared/demo/simulator';
 import { tr } from '../../../shared/i18n';
 
-export type ConnectionState = 'connecting' | 'open' | 'closed' | 'mock';
+export type ConnectionState = 'connecting' | 'open' | 'closed';
 
 export interface StoreEvents {
   snapshot: OfficeSnapshot;
@@ -42,9 +40,6 @@ export interface EventSourceLike {
 }
 
 export interface StoreOptions {
-  mock?: boolean;
-  /** Parâmetros do modo mock (padrão: a query string da página). */
-  search?: string;
   /** Fábrica do stream (padrão: `new EventSource(url)`). */
   eventSource?: (url: string) => EventSourceLike;
 }
@@ -60,43 +55,17 @@ export function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.max(0, attempt));
 }
 
-/**
- * Opções do simulador a partir da query string (?speed=2&sessions=6). `sessions=0` vale: escritório vazio. Para
- * capturas de tela: `seed=N` repete o mesmo escritório e `noquota=1` deixa a conta do Codex "sem cota".
- */
-export function mockOptionsFrom(search: string): { speed: number; sessions: number; seed?: number; codexNoQuota?: boolean } {
-  const params = new URLSearchParams(search);
-  const num = (name: string): number | null => {
-    const raw = params.get(name);
-    if (raw === null || raw.trim() === '') return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : null;
-  };
-  const speed = num('speed');
-  const sessions = num('sessions');
-  const seed = num('seed');
-  return {
-    speed: speed !== null && speed > 0 ? Math.min(speed, 50) : 1,
-    sessions: sessions !== null && sessions >= 0 ? Math.min(Math.floor(sessions), 40) : 4,
-    ...(seed !== null && seed >= 0 ? { seed: Math.floor(seed) } : {}),
-    ...(params.get('noquota') === '1' ? { codexNoQuota: true } : {}),
-  };
-}
-
 export class OfficeStore {
   snapshot: OfficeSnapshot | null = null;
   /** Feed global, do mais antigo para o mais recente. */
   feed: FeedItem[] = [];
   connection: ConnectionState = 'connecting';
-  readonly mock: boolean;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private listeners = new Map<keyof StoreEvents, Set<(value: any) => void>>();
   private agentIndex = new Map<string, AgentInfo>();
   private roomIndex = new Map<string, RoomInfo>();
   private source: EventSourceLike | null = null;
-  private mockTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly search: string;
   private readonly openStream: (url: string) => EventSourceLike;
   /** Reconexão: tentativas seguidas sem sucesso e o timer da próxima. */
   private attempts = 0;
@@ -112,8 +81,6 @@ export class OfficeStore {
   private live: { snap: OfficeSnapshot; at: number } | null = null;
 
   constructor(opts: StoreOptions = {}) {
-    this.mock = !!opts.mock;
-    this.search = opts.search ?? (typeof location !== 'undefined' ? location.search : '');
     this.openStream = opts.eventSource ?? ((url) => new EventSource(url));
   }
 
@@ -127,7 +94,6 @@ export class OfficeStore {
   connect(): void {
     if (!this.stopped) return;
     this.stopped = false;
-    if (this.mock) return this.startMock();
     this.startSSE();
   }
 
@@ -136,13 +102,10 @@ export class OfficeStore {
     if (typeof removeEventListener === 'function') removeEventListener('online', this.onOnline);
     this.clearRetry();
     this.closeSource();
-    if (this.mockTimer) clearInterval(this.mockTimer);
-    this.mockTimer = null;
   }
 
   /** Reconecta imediatamente (botão "Tentar agora"), sem esperar o próximo intervalo. */
   reconnectNow(): void {
-    if (this.mock) return;
     this.clearRetry();
     this.closeSource();
     this.stopped = false;
@@ -166,29 +129,17 @@ export class OfficeStore {
     return (this.snapshot?.agents ?? []).filter((a) => a.roomId === roomId);
   }
 
-  /** Histórico longo de um agente (servidor). No modo mock e no timelapse devolve o `recent`. */
+  /** Histórico longo de um agente (servidor). No timelapse devolve o `recent`. */
   async agentHistory(id: string): Promise<Activity[]> {
-    if (this.mock || this.replay) return this.agent(id)?.recent ?? [];
+    if (this.replay) return this.agent(id)?.recent ?? [];
     const res = await fetch(`/api/agents/${encodeURIComponent(id)}`);
     if (!res.ok) return this.agent(id)?.recent ?? [];
     const detail = (await res.json()) as AgentDetail;
     return detail.history;
   }
 
-  /** Liga/desliga os agentes de demonstração no servidor. */
-  async setDemo(enabled: boolean): Promise<boolean> {
-    if (this.mock) return true;
-    const res = await fetch('/api/demo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled }),
-    });
-    return res.ok;
-  }
-
   /** "Verificar agora": pede ao servidor uma consulta ao GitHub (o resultado chega no snapshot). */
   async checkUpdates(): Promise<boolean> {
-    if (this.mock) return false;
     const res = await fetch('/api/updates/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     return res.ok;
   }
@@ -231,13 +182,12 @@ export class OfficeStore {
   }
 
   /**
-   * Detalhe de um pedido de permissão (com os argumentos: comando, diff...). Os pedidos do demo já vêm
-   * completos no snapshot; os reais vêm de GET /api/permissions/:id (só com acesso local).
+   * Detalhe de um pedido de permissão (com os argumentos: comando, diff...). Os reais vêm de
+   * GET /api/permissions/:id (só com acesso local).
    */
   async permissionDetail(agentId: string, id: string): Promise<PermissionRequestInfo | undefined> {
     const inline = this.agent(agentId)?.permission;
     if (inline?.id === id && inline.input !== undefined) return inline;
-    if (this.mock) return inline?.id === id ? inline : undefined;
     const res = await fetch(`/api/permissions/${encodeURIComponent(id)}`);
     if (!res.ok) return undefined;
     return (await res.json()) as PermissionRequestInfo;
@@ -248,12 +198,6 @@ export class OfficeStore {
    * do servidor (pedido já respondido, acesso que não é local...).
    */
   async decidePermission(id: string, d: PermissionDecision): Promise<string | undefined> {
-    if (this.mock) {
-      const sim = this.mockSim;
-      if (!sim?.decidePermission(id, d)) return tr('Este pedido já foi respondido.');
-      this.applySnapshot(sim.snapshot());
-      return undefined;
-    }
     const res = await fetch(`/api/permissions/${encodeURIComponent(id)}/decision`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -283,7 +227,7 @@ export class OfficeStore {
   }
 
   private async characterRequest(id: string, method: 'PUT' | 'DELETE', body: object): Promise<string | undefined> {
-    if (this.mock || this.replay) return tr('Editar o personagem só funciona com o escritório ao vivo.');
+    if (this.replay) return tr('Editar o personagem só funciona com o escritório ao vivo.');
     let res: Response;
     try {
       res = await fetch(`/api/agents/${encodeURIComponent(id)}/character`, {
@@ -309,10 +253,8 @@ export class OfficeStore {
   /**
    * Manda uma mensagem a um agente (POST /api/messages): a mensagem criada (status `queued`) ou o erro do servidor
    * (agente que não recebe mensagens, fila cheia, acesso que não é local...). Sem conexão com o servidor: lança.
-   * No ?mock=1 a entrega é fictícia (o simulador põe a atividade no agente).
    */
   async sendMessage(agentId: string, text: string): Promise<{ message: OutboxMessage } | { error: string }> {
-    if (this.mock) return this.mockSend(agentId, text);
     const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId, text }) });
     let body: unknown;
     try {
@@ -327,34 +269,10 @@ export class OfficeStore {
 
   /** Situação de uma mensagem (GET /api/messages/:id). null = o servidor não a conhece (404). Sem conexão: lança. */
   async messageStatus(id: string): Promise<OutboxMessage | null> {
-    if (this.mock) {
-      const m = this.mockOutbox.get(id);
-      return m ? { ...m } : null;
-    }
     const res = await fetch(`/api/messages/${encodeURIComponent(id)}`);
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(tr('erro {0}', [res.status]));
     return (await res.json()) as OutboxMessage;
-  }
-
-  /** Mensagens do ?mock=1 (entregues pelo simulador depois de ~1 s). */
-  private mockOutbox = new Map<string, OutboxMessage>();
-  private mockSeq = 0;
-
-  private mockSend(agentId: string, text: string): { message: OutboxMessage } | { error: string } {
-    const a = this.agent(agentId);
-    if (!a) return { error: tr('agente desconhecido: ele já saiu do escritório?') };
-    if (!a.canMessage || a.kind !== 'main' || a.status === 'offline') return { error: tr('este agente não recebe mensagens agora') };
-    const now = Date.now();
-    const msg: OutboxMessage = { id: `mock-${now.toString(36)}-${++this.mockSeq}`, agentId, status: 'queued', createdAt: now, updatedAt: now };
-    this.mockOutbox.set(msg.id, msg);
-    setTimeout(() => {
-      const sim = this.mockSim;
-      const ok = !!sim?.receiveMessage(agentId, text);
-      Object.assign(msg, { status: ok ? 'delivered' : 'failed', updatedAt: Date.now() }, ok ? {} : { error: tr('o agente saiu do escritório') });
-      if (ok && sim) this.applySnapshot(sim.snapshot());
-    }, 1_000);
-    return { message: { ...msg } };
   }
 
   // ---------------------------------------------------------------- internos
@@ -396,7 +314,7 @@ export class OfficeStore {
 
   /** Avisa (uma vez) quando o servidor passou a servir outro build do cliente. */
   private checkBuild(serverBuild: string | undefined): void {
-    if (this.updateAnnounced || this.mock || !serverBuild) return;
+    if (this.updateAnnounced || !serverBuild) return;
     const current = this.pageBuildId;
     if (!current || current === serverBuild) return;
     this.updateAnnounced = true;
@@ -477,7 +395,7 @@ export class OfficeStore {
   }
 
   private scheduleRetry(): void {
-    if (this.retryTimer || this.mock || this.stopped) return;
+    if (this.retryTimer || this.stopped) return;
     const delay = reconnectDelay(this.attempts);
     this.attempts++;
     this.retryAt = Date.now() + delay;
@@ -495,23 +413,5 @@ export class OfficeStore {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.retryAt = null;
-  }
-
-  /** Simulador do modo ?mock=1 (também responde os pedidos de permissão fictícios). */
-  private mockSim: DemoSimulator | null = null;
-
-  private startMock(): void {
-    if (this.mockTimer) return;
-    this.setConnection('mock');
-    const sim = new DemoSimulator(mockOptionsFrom(this.search));
-    this.mockSim = sim;
-    this.applySnapshot(sim.snapshot());
-    this.mockTimer = setInterval(() => {
-      const now = Date.now();
-      const r = sim.tick(now);
-      if (r.changed) this.applySnapshot(sim.snapshot(now));
-      this.applyFeed(r.feed);
-      r.notices.forEach((n) => this.emit('notice', n));
-    }, 250);
   }
 }

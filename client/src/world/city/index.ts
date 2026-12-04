@@ -1,5 +1,5 @@
-// Cena da cidade do Habblaud World: liga o stream (net/world-stream.ts: o do servidor local ou a cidade falsa do modo
-// demonstração), o estado, o meu jogador, a câmera, o desenho, a entrada, os cartões e o minimapa. Montada por app.ts
+// Cena da cidade do Habblaud World: liga o stream (net/world-stream.ts: o do servidor local), o estado, o meu
+// jogador, a câmera, o desenho, a entrada, os cartões e o minimapa. Montada por app.ts
 // quando o botão Mundo abre a cena; o stream só existe com a cena na tela (abre ao mostrar, fecha ao esconder).
 // O social leve (Fase 5: like, cumprimentos, bater na porta, perfil, "Ir para", a praça e as fachadas) fica em
 // social.ts, ligado por poucos ganchos (mensagens, snapshot, quadro, desenho, cartões e teclas).
@@ -197,7 +197,6 @@ export function createCityScene(o: CitySceneOptions): CityScene {
       const eff = state.apply(msg, performance.now());
       if (eff) onEffect(eff);
     },
-    testFireworks: () => (stream as { celebrate?: () => void } | null)?.celebrate?.(),
   });
   layer.append(social.el);
   help.append(...social.helpItems());

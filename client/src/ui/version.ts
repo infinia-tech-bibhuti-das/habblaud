@@ -16,7 +16,7 @@ export const VERSION_ICONS = {
   up: pixelIcon(['...##...', '..####..', '.######.', '########', '..####..', '..####..', '..####..', '..####..']),
 };
 
-/** Versão em uso e o resultado da verificação, do snapshot ao vivo (no timelapse e no ?mock=1 não há versão real). */
+/** Versão em uso e o resultado da verificação, do snapshot ao vivo (no timelapse não há versão real). */
 export function versionInfo(snap: OfficeSnapshot | null | undefined): { version: string; updates?: UpdateStatus } | null {
   const v = snap?.meta.version;
   if (!v || !/^\d+\.\d+\.\d+/.test(v)) return null;

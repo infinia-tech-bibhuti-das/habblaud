@@ -36,13 +36,11 @@ export interface WorldGate {
   local: boolean;
   /** meta.terminal: o Habblaud só é acessível pelo próprio computador (a trava das ações da conta). */
   terminal: boolean;
-  /** Modo demonstração com o FakeWorldApi: sem servidor, nenhuma trava vale. */
-  fake: boolean;
 }
 
 export function worldSectionMode(meta: WorldMeta | undefined, gate: WorldGate): WorldSectionMode {
   if (!meta?.enabled || !meta.configured || meta.state === 'off' || gate.remote) return 'hidden';
-  if (!gate.fake && (!gate.local || !gate.terminal)) return 'local_only';
+  if (!gate.local || !gate.terminal) return 'local_only';
   return 'active';
 }
 
@@ -50,7 +48,7 @@ export function worldSectionMode(meta: WorldMeta | undefined, gate: WorldGate): 
 
 /**
  * O personagem já foi criado? O servidor local só põe `scene` (e `building`) no meta.world com a conta liberada e o
- * personagem criado (server/world/service.ts: `hasBuilding`); o modo demonstração faz o mesmo. Antes disso o meta não
+ * personagem criado (server/world/service.ts: `hasBuilding`). Antes disso o meta não
  * diz nada do personagem (o snapshot vai ao celular e à linha do tempo), e é isso que basta aqui.
  */
 export function hasCharacter(meta: WorldMeta | undefined): boolean {
@@ -121,11 +119,11 @@ export function serializePopupMemory(m: WorldPopupMemory): { launch: string | nu
  *   "Não mostrar de novo" ou de uma conta criada (qualquer estado diferente de `logged_out` grava `never`);
  * - waitlist: na lista de espera, uma vez por navegador (logo depois do cadastro ou ao abrir a página já na espera);
  * - approved: acesso liberado e personagem ainda não criado, uma vez por navegador.
- * Só pelo próprio computador com o servidor do World configurado; nunca no timelapse, no modo demonstração ou pela
+ * Só pelo próprio computador com o servidor do World configurado; nunca no timelapse ou pela
  * porta do celular. A memória é gravada quando o popup aparece (fechar a página com ele aberto conta).
  */
 export function nextWorldPopup(meta: WorldMeta | undefined, gate: WorldGate & { replaying: boolean }, memory: WorldPopupMemory, now: number): WorldPopupDecision {
-  if (gate.fake || gate.replaying || worldSectionMode(meta, gate) !== 'active' || !meta) return { show: null, memory: null };
+  if (gate.replaying || worldSectionMode(meta, gate) !== 'active' || !meta) return { show: null, memory: null };
   if (meta.state === 'logged_out') {
     const l = memory.launch;
     if (l === 'never') return { show: null, memory: null };

@@ -1,7 +1,6 @@
 // Renomear uma sala (botão direito na sala, na lista lateral ou no escritório): um campo flutuante perto do clique.
 // O nome fica no servidor (POST /api/rooms/rename, model/room-aliases.ts) e vale para todas as abas; vazio volta ao
 // nome da pasta. Enter salva, Esc cancela, clicar fora salva. A gaveta da sala tem também um lápis ao lado do nome.
-import { isDemoId } from '../../../shared/timeline';
 import type { UiContext } from './context';
 import { h, setText } from './dom';
 import { access } from '../net/access';
@@ -10,15 +9,12 @@ import { tr } from '../../../shared/i18n';
 const NAME_MAX = 40;
 
 /**
- * Dá para renomear esta sala daqui? O servidor recusa as de demonstração, quem não abriu o Habblaud pelo próprio
- * computador e o Habblaud exposto na rede (sem a trava do terminal); no modo mock e no timelapse não há servidor para
- * gravar.
+ * Dá para renomear esta sala daqui? O servidor recusa quem não abriu o Habblaud pelo próprio computador e o Habblaud
+ * exposto na rede (sem a trava do terminal); no timelapse não há servidor para gravar.
  */
 export function canRenameRoom(ctx: UiContext, roomId: string): boolean {
   return (
     !!ctx.renameRoom &&
-    !isDemoId(roomId) &&
-    !ctx.store.mock &&
     !ctx.store.replaying &&
     !!ctx.store.snapshot?.meta.terminal &&
     access().local
@@ -96,7 +92,7 @@ export class RoomRenamer {
       if (this.roomId === id) this.close();
       this.ctx.announce(name ? tr('Sala renomeada para {0}.', [name]) : tr('A sala voltou ao nome da pasta.'));
     } catch (err) {
-      // fica aberto com o motivo (ex.: sala de demonstração, Habblaud aberto por outro endereço)
+      // fica aberto com o motivo (ex.: Habblaud aberto por outro endereço)
       setText(this.hint, tr('Não deu: {0}', [(err as Error).message]));
       this.hint.classList.add('is-error');
     }

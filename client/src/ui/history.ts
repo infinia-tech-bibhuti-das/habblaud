@@ -206,7 +206,7 @@ export class HistoryPopover implements UiComponent {
 
   /** Recurso disponível (terminal ligado: acesso local e servidor real). */
   private get available(): boolean {
-    return !!this.ctx.store.snapshot?.meta.terminal && access().terminal && !this.ctx.store.mock;
+    return !!this.ctx.store.snapshot?.meta.terminal && access().terminal;
   }
 
   toggle(): void {

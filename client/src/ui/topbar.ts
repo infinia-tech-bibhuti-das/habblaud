@@ -8,7 +8,7 @@ import { FALLBACK_MARK, ICONS } from './icons';
 import { computeCounters, shellLine, shellWaitIn, shellWaitingAgents, waitingAgents, type Counters } from './model';
 import { TIMELAPSE_ICONS } from './timelapse';
 import { focusPermission, nextPermissionAgent, permissionAgents } from './permission';
-import { UsageCards } from './usage';
+import { StaffBar } from './staff';
 import { VersionChip } from './version';
 import { wordmark } from './widgets';
 import { tr } from '../../../shared/i18n';
@@ -33,14 +33,14 @@ export class TopBar implements UiComponent {
   readonly el: HTMLElement;
   private pill: HTMLElement;
   private pillText: HTMLElement;
-  private demoBadge: HTMLElement;
   /** Linha de baixo da marca (conexão, versão, selos): o chip do Habblaud World entra aqui (ui/index.ts). */
   private status: HTMLElement;
   private counters = new Map<keyof Counters, CounterRefs>();
   private shellsBtn: HTMLButtonElement;
   /** Próximo agente do botão de shells (cliques seguidos passam por todos, do que espera há mais tempo). */
   private shellCursor = 0;
-  private usage: UsageCards;
+  /** Fork: On-board / Off-board buttons in place of the usage cards. */
+  private staff!: StaffBar;
   private version: VersionChip;
   private hadOpen = false;
   private sidebarBtn: HTMLButtonElement;
@@ -65,7 +65,6 @@ export class TopBar implements UiComponent {
 
     this.pillText = h('span', { class: 'ui-pill__text' });
     this.pill = h('span', { class: 'ui-pill', role: 'status', attrs: { 'aria-live': 'polite' } }, h('span', { class: 'ui-pill__dot' }), this.pillText);
-    this.demoBadge = h('span', { class: 'ui-demo-badge', text: tr('Demonstração'), title: tr('Agentes de demonstração ligados (desligue em Configurações)'), hidden: true });
 
     const counterWrap = h('div', { class: 'ui-counters', role: 'group', attrs: { 'aria-label': tr('Resumo do escritório') } });
     for (const c of COUNTERS) {
@@ -100,7 +99,6 @@ export class TopBar implements UiComponent {
       counterWrap.insertBefore(this.shellsBtn, this.counters.get('waiting')!.el);
     }
 
-    this.usage = new UsageCards(ctx);
 
     this.sidebarBtn = iconButton(ICONS.sidebar, tr('Painel lateral ( [ )'), () => ctx.togglePanel('sidebar'), 'ui-btn-sidebar');
     this.feedBtn = iconButton(ICONS.feed, tr('Feed de atividade ( ] )'), () => ctx.togglePanel('feed'), 'ui-btn-feed');
@@ -116,8 +114,10 @@ export class TopBar implements UiComponent {
     this.spawnBtn = iconButton(ICONS.newAgent, tr('Novo agente: começa uma sessão do Claude Code no computador'), () => this.spawnPanel.toggle(this.spawnBtn), 'ui-btn-spawn');
     this.spawnBtn.setAttribute('aria-haspopup', 'dialog');
     this.spawnBtn.hidden = true;
+    this.staff = new StaffBar(ctx, (anchor) => this.spawnPanel.toggle(anchor));
+    ctx.openOnboard = (anchor, folder) => this.spawnPanel.toggle(anchor, folder);
     this.version = new VersionChip(ctx, this.settingsBtn);
-    this.status = h('div', { class: 'ui-topbar__status' }, this.pill, this.version.el, this.demoBadge);
+    this.status = h('div', { class: 'ui-topbar__status' }, this.pill, this.version.el);
     const viewGroup = h(
       'div',
       { class: 'ui-btn-group', role: 'group', attrs: { 'aria-label': tr('Câmera') } },
@@ -128,7 +128,7 @@ export class TopBar implements UiComponent {
     const panelGroup = h(
       'div',
       { class: 'ui-btn-group', role: 'group', attrs: { 'aria-label': tr('Painéis') } },
-      this.spawnBtn,
+      // Fork: the small New agent icon is gone; the big "On-board employee" button (staff.ts) opens the same form.
       this.timelapseBtn,
       this.feedBtn,
       this.worldBtn,
@@ -152,7 +152,7 @@ export class TopBar implements UiComponent {
         ),
       ),
       counterWrap,
-      this.usage.el,
+      this.staff.el,
       h('div', { class: 'ui-topbar__right' }, viewGroup, panelGroup),
     );
   }
@@ -179,19 +179,13 @@ export class TopBar implements UiComponent {
     // Conexão.
     const conn = store.connection;
     if (conn === 'open') this.hadOpen = true;
-    const label =
-      conn === 'open' ? tr('Conectado') : conn === 'mock' ? tr('Simulação') : conn === 'closed' ? tr('Desconectado') : this.hadOpen ? tr('Reconectando…') : tr('Conectando…');
+    const label = conn === 'open' ? tr('Conectado') : conn === 'closed' ? tr('Desconectado') : this.hadOpen ? tr('Reconectando…') : tr('Conectando…');
     setText(this.pillText, label);
     setVariant(this.pill, 'is-', conn);
     setTitle(
       this.pill,
-      conn === 'mock'
-        ? tr('Dados simulados no navegador (?mock=1)')
-        : conn === 'open'
-          ? tr('Recebendo eventos do servidor em tempo real')
-          : tr('Sem conexão com o servidor do Habblaud'),
+      conn === 'open' ? tr('Recebendo eventos do servidor em tempo real') : tr('Sem conexão com o servidor do Habblaud'),
     );
-    setHidden(this.demoBadge, !(conn === 'open' && snap?.meta.demo));
 
     // Contadores.
     const now = this.ctx.now();
@@ -217,14 +211,13 @@ export class TopBar implements UiComponent {
     );
     this.renderShells(c.shells, now);
 
-    this.usage.render();
+    this.staff.render();
     this.version.render();
-    setHidden(this.spawnBtn, !access().spawn || store.mock || store.replaying);
+    setHidden(this.spawnBtn, !(access().spawn || access().opencodeSpawn) || store.replaying);
 
     this.sidebarBtn.setAttribute('aria-pressed', String(this.ctx.isPanelOpen('sidebar')));
     this.feedBtn.setAttribute('aria-pressed', String(this.ctx.isPanelOpen('feed')));
     this.timelapseBtn.setAttribute('aria-pressed', String(this.ctx.isTimelapseOpen()));
-    setHidden(this.timelapseBtn, store.mock);
   }
 
   private renderShells(n: number, now: number): void {
