@@ -39,10 +39,12 @@ import { CodexHistory } from './sources/codex/history';
 import { CodexSource } from './sources/codex/source';
 import { OpencodeSource, serviceFile as opencodeServiceFile, mirrorDirOf as opencodeMirrorDir } from './sources/opencode/source';
 import { OpencodeHistory } from './sources/opencode/history';
+import { AntigravitySource, antigravityRoot } from './sources/antigravity/source';
+import { AntigravityHistory } from './sources/antigravity/history';
 import { createOpencodeSender } from './messages/opencode';
 import { createOpencodeControl } from './spawn/opencode';
 import { OpencodeAsks } from './permissions/opencode';
-import { existsSync as opencodeExists } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -146,8 +148,14 @@ if (codex) agents.add(codex);
 // infiniacode / opencode v2 (sources/opencode/): polls the background service; on when its service.json exists,
 // HABBLAUD_OPENCODE=0 turns it off. Read-only.
 const opencodeOff = ['0', 'false', 'off', 'no'].includes((process.env.HABBLAUD_OPENCODE ?? '').trim().toLowerCase());
-if (!opencodeOff && opencodeExists(opencodeServiceFile(process.env, config.home)))
+if (!opencodeOff && existsSync(opencodeServiceFile(process.env, config.home)))
   agents.add(new OpencodeSource({ accounts, office, home: config.home, env: process.env }));
+// Google Antigravity (sources/antigravity/): reads the readable transcripts under ~/.gemini/antigravity; on when that
+// folder exists, HABBLAUD_ANTIGRAVITY=0 turns it off. Read-only.
+const antigravityOff = ['0', 'false', 'off', 'no'].includes((process.env.HABBLAUD_ANTIGRAVITY ?? '').trim().toLowerCase());
+const antigravityDir = antigravityRoot(process.env, config.home);
+if (!antigravityOff && existsSync(join(antigravityDir, 'brain')))
+  agents.add(new AntigravitySource({ accounts, office, home: config.home, env: process.env }));
 // Eventos dos hooks do Codex (POST /api/codex/events, mod/habblaud-codex/hook.mjs): vão para a fonte do Codex ao vivo
 // (CodexLive); sem ela (nenhuma pasta do Codex ou HABBLAUD_CODEX=0) a rota responde {ok: false}.
 const codexLive: CodexLive | undefined = codex;
@@ -209,6 +217,9 @@ if (history && codex) history.add(new CodexHistory({ accounts: () => accounts.en
 // L4: infiniacode sessions (mirror files) in the history too.
 if (history && agents.of('opencode'))
   history.add(new OpencodeHistory({ dir: opencodeMirrorDir(process.env, config.home), account: () => accounts.entriesOf('opencode')[0]?.id, openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
+// Antigravity conversations (their own readable transcripts) in the history too.
+if (history && agents.of('antigravity'))
+  history.add(new AntigravityHistory({ root: antigravityDir, account: () => accounts.entriesOf('antigravity')[0]?.id, openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
 // Entregas: o fim de cada pedido, lido dos transcripts do histórico (mesma trava do terminal). Os arquivos entregues
 // são lidos aqui (Node, ou pasta de conta montada no Docker) ou pelo auxiliar do host.
 const deliveries = history
@@ -374,7 +385,7 @@ const api = createApiHandler({
   sessions: history,
   timeline: createTimelineHandler({ dir: timelineDir, recording: !!timeline }),
   permissions: permissions ? createPermissionRoutes(permissions) : undefined,
-  messages: messages ? createMessageRoutes(messages) : undefined,
+  messages: messages ? createMessageRoutes(messages, { attachments }) : undefined,
   pty: ptys ? createPtyRoutes(ptys) : undefined,
   spawn,
   attachments,

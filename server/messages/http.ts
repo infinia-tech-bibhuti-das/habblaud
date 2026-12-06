@@ -11,6 +11,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HttpError, readJson, sendJson } from '../http/app';
 import { InvalidRequest, MAX_OPEN, type MessageRegistry } from './registry';
+import { withMessageAttachments } from './attachments';
+import type { AttachmentStore } from '../spawn/attachments';
 import { tr } from '../../shared/i18n';
 
 const ITEM = /^\/api\/messages\/([^/]+)$/;
@@ -27,9 +29,14 @@ function fail(res: ServerResponse, err: unknown): void {
   else sendJson(res, 500, { error: tr('erro interno') });
 }
 
-export function createMessageRoutes(registry: MessageRegistry): (req: IncomingMessage, res: ServerResponse, path: string) => void {
+export function createMessageRoutes(
+  registry: MessageRegistry,
+  opts: { attachments?: AttachmentStore } = {},
+): (req: IncomingMessage, res: ServerResponse, path: string) => void {
   const send = async (req: IncomingMessage, res: ServerResponse) => {
-    const r = registry.send(await readJson(req));
+    const prepared = withMessageAttachments(await readJson(req), opts.attachments);
+    if ('error' in prepared) return sendJson(res, prepared.status, { error: prepared.error });
+    const r = registry.send(prepared.body);
     if ('message' in r) return sendJson(res, 201, r.message);
     switch (r.error) {
       case 'not-found':

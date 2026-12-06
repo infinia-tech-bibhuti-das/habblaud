@@ -4,6 +4,7 @@
 // session is free. The service's URL and password are re-read from service.json on every send (they change when
 // the service restarts). Never rejects: failures come back as {ok: false, error}.
 import { readFileSync } from 'node:fs';
+import { parseSlashCommand } from '../spawn/opencode';
 
 export const SEND_TIMEOUT_MS = 10_000;
 /** opencode session ids look like "ses_" + base62. */
@@ -25,25 +26,40 @@ export function createOpencodeSender(serviceFile: string, opts: { timeoutMs?: nu
       return { ok: false, error: 'infiniacode service is not running (no service.json)' };
     }
     if (!svc.url || !svc.password) return { ok: false, error: 'infiniacode service.json has no url/password' };
-    try {
-      const res = await doFetch(`${svc.url.replace(/\/$/, '')}/api/session/${sessionId}/prompt`, {
+    const call = (path: string, body: unknown) =>
+      doFetch(`${svc.url!.replace(/\/$/, '')}${path}`, {
         method: 'POST',
         headers: {
           authorization: 'Basic ' + Buffer.from(`opencode:${svc.password}`).toString('base64'),
           'content-type': 'application/json',
           accept: 'application/json',
         },
-        body: JSON.stringify({ text, delivery: 'queue' }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
+      }).then(async (res) => {
+        let detail = '';
+        if (!res.ok) {
+          try {
+            detail = (await res.text()).slice(0, ERROR_MAX);
+          } catch {
+            /* no body */
+          }
+        }
+        return { ok: res.ok, status: res.status, detail };
       });
-      if (res.ok) return { ok: true };
-      let detail = '';
-      try {
-        detail = (await res.text()).slice(0, ERROR_MAX);
-      } catch {
-        /* no body */
+    try {
+      // A slash command typed in the message box runs the project command, like in the session (fallback: plain text).
+      const command = parseSlashCommand(text);
+      if (command) {
+        const sent = await call(`/api/session/${sessionId}/command`, { name: command.name, text: command.text });
+        if (sent.ok) return { ok: true };
+        if (sent.status !== 404) {
+          return { ok: false, error: `infiniacode refused the command (HTTP ${sent.status})${sent.detail ? `: ${sent.detail}` : ''}`.slice(0, ERROR_MAX) };
+        }
       }
-      return { ok: false, error: `infiniacode refused the message (HTTP ${res.status})${detail ? `: ${detail}` : ''}`.slice(0, ERROR_MAX) };
+      const res = await call(`/api/session/${sessionId}/prompt`, { text, delivery: 'queue' });
+      if (res.ok) return { ok: true };
+      return { ok: false, error: `infiniacode refused the message (HTTP ${res.status})${res.detail ? `: ${res.detail}` : ''}`.slice(0, ERROR_MAX) };
     } catch (err) {
       const name = (err as Error)?.name;
       return { ok: false, error: name === 'TimeoutError' ? `infiniacode did not answer in ${Math.round(timeoutMs / 1000)} s` : 'could not reach the infiniacode service' };
