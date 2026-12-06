@@ -24,6 +24,29 @@ describe('createOpencodeSender', () => {
     expect((seen!.init.headers as Record<string, string>).authorization).toBe('Basic ' + Buffer.from('opencode:pw').toString('base64'));
     expect(JSON.parse(String(seen!.init.body))).toEqual({ text: 'run the tests', delivery: 'queue' });
   });
+  it('runs a slash command through the command endpoint', async () => {
+    const seen: Array<{ url: string; body: unknown }> = [];
+    const fake = (async (url: string, init: RequestInit) => {
+      seen.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await createOpencodeSender(svcFile(), { fetchImpl: fake })('ses_abc123', '/review main');
+    expect(r).toEqual({ ok: true });
+    expect(seen[0].url).toBe('http://127.0.0.1:1/api/session/ses_abc123/command');
+    expect(seen[0].body).toEqual({ name: 'review', text: 'main' });
+    expect(seen).toHaveLength(1);
+  });
+  it('falls back to the prompt when the command is unknown (404)', async () => {
+    const seen: string[] = [];
+    const fake = (async (url: string) => {
+      seen.push(url);
+      return new Response('', { status: url.endsWith('/command') ? 404 : 200 });
+    }) as unknown as typeof fetch;
+    const r = await createOpencodeSender(svcFile(), { fetchImpl: fake })('ses_abc123', '/nope x');
+    expect(r).toEqual({ ok: true });
+    expect(seen.some((u) => u.endsWith('/command'))).toBe(true);
+    expect(seen.some((u) => u.endsWith('/prompt'))).toBe(true);
+  });
   it('reports HTTP errors and bad ids without throwing', async () => {
     const fake = (async () => new Response('nope', { status: 404 })) as unknown as typeof fetch;
     const send = createOpencodeSender(svcFile(), { fetchImpl: fake });

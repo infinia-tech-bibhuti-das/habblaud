@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOpencodeTool } from './source';
+import { describeOpencodeTool, isFailedOcTool, ocErrorDetail } from './source';
 
 describe('describeOpencodeTool', () => {
   it('maps opencode tools onto the shared descriptions', () => {
@@ -14,6 +14,25 @@ describe('describeOpencodeTool', () => {
   });
   it('falls back for unknown tools', () => {
     expect(describeOpencodeTool('mystery', {}).text.length).toBeGreaterThan(0);
+  });
+});
+
+describe('tool errors', () => {
+  it('flags status/error/provider-transport failures', () => {
+    expect(isFailedOcTool({ status: 'error' })).toBe(true);
+    expect(isFailedOcTool({ status: 'completed', error: 'boom' })).toBe(true);
+    expect(isFailedOcTool({ status: 'completed', output: '{"type":"provider.transport","message":"Connection lost: ECONNRESET","status":200}' })).toBe(true);
+    expect(isFailedOcTool({ status: 'completed', output: '{"is_error":true}' })).toBe(true);
+  });
+  it('does not flag successful or running calls', () => {
+    expect(isFailedOcTool({ status: 'running' })).toBe(false);
+    expect(isFailedOcTool({ status: 'completed', output: 'ok' })).toBe(false);
+    expect(isFailedOcTool({ status: 'completed', output: '{"status":200,"body":"fine"}' })).toBe(false);
+  });
+  it('pulls a short, masked detail from the error output', () => {
+    const detail = ocErrorDetail({ output: '{"type":"provider.transport","message":"Connection lost while reading: ECONNRESET"}' });
+    expect(detail).toContain('ECONNRESET');
+    expect(detail!.length).toBeLessThanOrEqual(300);
   });
 });
 

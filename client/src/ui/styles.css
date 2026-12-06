@@ -5122,6 +5122,20 @@ button.ui-term__think:hover,
 }
 
 /* Caixa de mensagem (ui/composer.ts): na gaveta do agente e no rodapé do terminal (lá, a linha é o prompt acima). */
+.ui-msg__attach {
+  flex: none;
+  align-self: flex-end;
+  margin-bottom: 1px;
+}
+
+.ui-msg__commands {
+  margin-top: 4px;
+}
+
+.ui-msg__files {
+  margin-top: 6px;
+}
+
 .ui-msg--drawer .ui-msg__row {
   display: flex;
   align-items: flex-end;

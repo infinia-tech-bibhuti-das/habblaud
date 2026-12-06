@@ -12,6 +12,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Antigravity agents now appear in the office.** Habblaud reads Google Antigravity's readable conversation logs
+  (`~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`) and shows each live
+  conversation as an agent in its project room: busy while the model is on a turn, idle after its final answer, with the
+  latest tool call (read/edit/write/run) as the activity and the conversation itself in the terminal. New provider
+  `antigravity`, also in the session history. Read-only; `HABBLAUD_ANTIGRAVITY=0` turns it off.
+- **The message box now takes images and slash commands, like New agent.** Paste a copied image (Ctrl/Cmd+V) or use
+  the paperclip to attach files to a message; on infiniacode they upload to `~/.habblaud/attachments` and the message
+  carries the paths. Typing `/` in the box suggests the project's infiniacode commands. The paste, attachment and
+  command behaviour now lives in one shared module (`ui/message-input.ts`) used by both screens.
+- **A failed agent tool call now sets off an alarm in the room.** When a tool or session errors (for example a
+  `provider.transport` / `ECONNRESET` while a tool runs), the room lights up with the same red alarm as a failed CI,
+  a `!` balloon on the responsible agent and an alert notice. It clears on that agent's next success or after three
+  minutes. Works for Claude Code, Codex and infiniacode.
 - **New agent: pasting a copied image (Ctrl/Cmd+V) into the request becomes an attachment.** Before, you could only
   attach through the "Attach" button; now, as in the terminal, just copy an image (a screenshot, for example) and
   paste it into the request field. It works for Claude Code and infiniacode sessions: the file goes to

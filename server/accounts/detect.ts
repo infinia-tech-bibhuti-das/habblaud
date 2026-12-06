@@ -211,7 +211,7 @@ function scanClaudeDirs(env: NodeJS.ProcessEnv, home: string): { dirs: string[];
 const ALIAS_RE = /^\s*alias\s+([A-Za-z0-9_][A-Za-z0-9_.-]*)=(?:'([^']*)'|"((?:[^"\\]|\\.)*)")\s*(?:#.*)?$/;
 /** O que identifica o alias de cada ferramenta: o comando invocado e a variável com a pasta da conta. */
 /** Ferramentas com contas por alias de shell (o infiniacode/opencode não tem: uma conta só, o serviço). */
-type AliasTool = Exclude<Provider, 'opencode'>;
+type AliasTool = Exclude<Provider, 'opencode' | 'antigravity'>;
 const ALIAS_TOOLS: Record<AliasTool, { invokes: RegExp; dir: RegExp }> = {
   claude: {
     invokes: /(?:^|[\s;&|(])(?:[\w.~/-]*\/)?claude(?=$|[\s;&|)])/,

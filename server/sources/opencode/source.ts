@@ -55,7 +55,7 @@ interface OcPart {
   type?: string;
   name?: string;
   tool?: string;
-  state?: { status?: string; input?: Record<string, unknown> };
+  state?: { status?: string; input?: Record<string, unknown>; output?: unknown; error?: unknown };
 }
 
 interface OcMessage {
@@ -176,6 +176,51 @@ export function describeOpencodeTool(name: string, input: Record<string, unknown
     default:
       return describeTool(name, input);
   }
+}
+
+/** Raw text of a tool's error/output, whichever carries it. */
+function rawErrorText(state: OcPart['state']): string {
+  const raw = state?.error ?? state?.output;
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    const msg = rec.message ?? rec.error ?? rec.detail;
+    if (typeof msg === 'string') return msg;
+    if (msg !== undefined) return JSON.stringify(msg);
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+/**
+ * opencode tool part failed? `state.status` is "error", `state.error` is set, or the output is an
+ * error envelope (e.g. `{"type":"provider.transport",...,"message":"… ECONNRESET …","status":200}`).
+ */
+export function isFailedOcTool(state: OcPart['state']): boolean {
+  if (!state) return false;
+  if (state.status === 'error' || state.status === 'failed') return true;
+  if (state.error !== undefined && state.error !== null && state.error !== '') return true;
+  const text = rawErrorText(state).trim();
+  if (!text.startsWith('{')) return false;
+  try {
+    const o = JSON.parse(text) as Record<string, unknown>;
+    if (o.isError === true || o.is_error === true) return true;
+    if (typeof o.type === 'string' && /error|transport|abort|timeout/i.test(o.type)) return true;
+    if (typeof o.status === 'number' && o.status >= 400) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Short, masked detail for an error activity (first line, at most 300 chars). */
+export function ocErrorDetail(state: OcPart['state']): string | undefined {
+  const text = rawErrorText(state).replace(/\s+/g, ' ').trim();
+  return text ? truncate(maskSecrets(text), 300) : undefined;
 }
 
 export class OpencodeSource implements AgentSource {
@@ -489,9 +534,14 @@ export class OpencodeSource implements AgentSource {
       if (key === t.lastActivityKey) return live ? name : undefined;
       t.lastActivityKey = key;
       t.toolCalls = (t.toolCalls ?? 0) + 1;
-      const desc = describeOpencodeTool(name, p.state?.input ?? {});
+      const failed = !live && isFailedOcTool(p.state);
+      const desc = failed
+        ? { kind: 'error' as const, icon: '⚠️', text: tr('Erro em {0}', [name]), detail: ocErrorDetail(p.state) }
+        : describeOpencodeTool(name, p.state?.input ?? {});
       const activity: Activity = { id: `oc:${key}`, at: m.time?.created ?? now, tool: name, ...desc };
-      this.opts.office.addActivity(t.session.id, activity, live);
+      if (failed) activity.error = true;
+      // A failed call is finished, but it must become the current activity so the office shows and alarms it.
+      this.opts.office.addActivity(t.session.id, activity, live || failed);
       return live ? name : undefined;
     }
     return undefined;

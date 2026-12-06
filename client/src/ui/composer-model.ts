@@ -33,9 +33,30 @@ export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): Co
   if (!agent || agent.status === 'offline' || agent.status === 'done') return { kind: 'off', text: tr('Sessão encerrada') };
   const codex = agent.provider === 'codex';
   const infiniacode = agent.provider === 'opencode';
-  if (!env.enabled) return { kind: 'off', text: infiniacode ? tr('Para responder, use a janela do infiniacode') : codex ? tr('Para responder, use o Codex') : tr('Para responder, use o terminal do Claude Code') };
+  const antigravity = agent.provider === 'antigravity';
+  if (!env.enabled)
+    return {
+      kind: 'off',
+      text: antigravity
+        ? tr('Para responder, use a janela do Antigravity')
+        : infiniacode
+          ? tr('Para responder, use a janela do infiniacode')
+          : codex
+            ? tr('Para responder, use o Codex')
+            : tr('Para responder, use o terminal do Claude Code'),
+    };
   if (!env.local) return { kind: 'off', text: tr('Para mandar mensagens por aqui, abra o Habblaud por http://localhost (ou 127.0.0.1)') };
-  if (!agent.canMessage) return { kind: 'hint', text: infiniacode ? tr('Serviço do infiniacode não encontrado: abra o infiniacode (ou rode opencode service start)') : codex ? CODEX_BRIDGE_HINT : PLUGIN_HINT };
+  if (!agent.canMessage)
+    return {
+      kind: 'hint',
+      text: antigravity
+        ? tr('O Antigravity não recebe mensagens pelo Habblaud: responda na janela do Antigravity')
+        : infiniacode
+          ? tr('Serviço do infiniacode não encontrado: abra o infiniacode (ou rode opencode service start)')
+          : codex
+            ? CODEX_BRIDGE_HINT
+            : PLUGIN_HINT,
+    };
   return { kind: 'ready' };
 }
 

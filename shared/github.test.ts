@@ -1,6 +1,6 @@
 // Eventos do GitHub: textos (avisos/atividades/faixas) e ciclo de vida dos efeitos das salas.
 import { describe, expect, it } from 'vitest';
-import { ALARM_MS, bannerOf, describeGitHubEvent, GITHUB_TOOL, PARTY_MS, RoomEffects } from './github';
+import { ALARM_MS, bannerOf, describeGitHubEvent, ERROR_ALARM_MS, GITHUB_TOOL, PARTY_MS, RoomEffects } from './github';
 
 const T0 = 1_700_000_000_000;
 
@@ -74,6 +74,23 @@ describe('efeitos das salas', () => {
     fx.apply('/r', { kind: 'pr_merged', number: 9 }, T0 + 20_000);
     fx.apply('/r', { kind: 'ci_failed', branch: 'main' }, T0 + 21_000);
     expect(fx.get('/r', T0 + 21_000)).toMatchObject({ kind: 'alarm', text: 'CI falhou (main)', at: T0 + 21_000 });
+  });
+
+  it('erro de agente acende o alarme, some no sucesso dele ou expira em ERROR_ALARM_MS', () => {
+    const fx = new RoomEffects();
+    expect(fx.alarmError('/r', 'Erro em Write', T0, 'ag1')).toBe(true);
+    expect(fx.get('/r', T0)).toEqual({ kind: 'alarm', text: 'Erro em Write', at: T0, until: T0 + ERROR_ALARM_MS, agentId: 'ag1' });
+    // o sucesso de outro agente não apaga
+    expect(fx.clearError('/r', 'ag2')).toBe(false);
+    expect(fx.get('/r', T0 + 1_000)?.kind).toBe('alarm');
+    expect(fx.clearError('/r', 'ag1')).toBe(true);
+    expect(fx.get('/r', T0 + 1_000)).toBeUndefined();
+
+    const late = new RoomEffects();
+    late.alarmError('/r', 'Erro', T0, 'ag1');
+    expect(late.get('/r', T0 + ERROR_ALARM_MS - 1)?.kind).toBe('alarm');
+    expect(late.get('/r', T0 + ERROR_ALARM_MS)).toBeUndefined();
+    expect(late.prune(T0 + ERROR_ALARM_MS)).toBe(true);
   });
 
   it('push e CI verde sem alarme não mexem na sala', () => {

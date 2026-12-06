@@ -53,6 +53,7 @@ export const WORLD_TOOL_ACCOUNTS: Readonly<Record<Provider, { short: string; nam
   claude: { short: 'C', name: 'Claude Code', color: '#f08a3c' },
   codex: { short: 'X', name: 'Codex', color: '#a77bf3' },
   opencode: { short: 'I', name: 'infiniacode', color: '#00b4d8' }, // display only; PROVIDERS below is unchanged
+  antigravity: { short: 'A', name: 'Antigravity', color: '#4285F4' }, // display only; PROVIDERS below is unchanged
 };
 const PROVIDERS: readonly Provider[] = ['claude', 'codex'];
 /** Status que existem no mundo; um que esta versão não conhece vira 'idle' (passeia, sem prometer nada). */

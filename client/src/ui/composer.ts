@@ -4,7 +4,8 @@
 // terminal (só a sessão ao vivo). Enter manda, Shift+Enter quebra a linha; a linha de situação acompanha a entrega
 // (GET /api/messages/:id) até ela se resolver. As teclas digitadas aqui não disparam os atalhos globais. O rascunho de
 // cada agente fica guardado (só na memória) ao trocar de agente. O microfone (ui/dictation.ts, Whisper local no Mac)
-// põe o texto ditado no cursor; aparece quando o ditado funciona daqui. A lógica pura está em ui/composer-model.ts.
+// põe o texto ditado no cursor; aparece quando o ditado funciona daqui. Imagens coladas/anexadas e comandos de barra
+// usam o mesmo ui/message-input.ts do Novo agente. A lógica pura está em ui/composer-model.ts.
 import { MESSAGE_MAX } from '../../../shared/messages';
 import type { AgentInfo, OutboxMessage, Provider } from '../../../shared/types';
 import {
@@ -25,7 +26,9 @@ import {
 } from './composer-model';
 import type { UiContext } from './context';
 import { DictationButton, dictationAvailable, insertDictation } from './dictation';
-import { h, setAttr, setHidden, setText, setTitle } from './dom';
+import { h, iconButton, setAttr, setHidden, setText, setTitle } from './dom';
+import { ICONS } from './icons';
+import { AttachmentTray, SlashMenu, getJson, pastedImages, postJson, uploadAttachments, type SpawnCommand } from './message-input';
 import { access } from '../net/access';
 import { tr } from '../../../shared/i18n';
 
@@ -65,6 +68,14 @@ export class MessageComposer {
   /** Rascunho que recebe o ditado em andamento (o agente pode mudar enquanto o Mac transcreve). */
   private dictKey = '';
   private canDictate = false;
+  /** Anexos e comandos de barra: os mesmos do Novo agente (ui/message-input.ts). */
+  private readonly tray: AttachmentTray;
+  private readonly slash: SlashMenu;
+  private readonly commandList: HTMLElement;
+  private readonly fileInput: HTMLInputElement;
+  private readonly attachBtn: HTMLButtonElement;
+  /** Pasta do projeto da sessão (de onde vêm os comandos de barra). */
+  private folder = '';
 
   constructor(
     private ctx: UiContext,
@@ -102,9 +113,13 @@ export class MessageComposer {
     );
     this.dictate.el.classList.add('ui-msg__mic');
     setHidden(this.dictate.el, true);
+    this.commandList = h('ul', { class: 'ui-spawn__commands ui-msg__commands', role: 'listbox', hidden: true, attrs: { 'aria-label': tr('Comandos do infiniacode') } });
+    const fileList = h('ul', { class: 'ui-spawn__files ui-msg__files', attrs: { 'aria-label': tr('Anexos') } });
+    this.fileInput = h('input', { type: 'file', hidden: true, attrs: { multiple: true, 'aria-hidden': 'true', tabindex: '-1' } });
+    this.attachBtn = iconButton(ICONS.attach, tr('Anexar imagens ou arquivos'), () => this.fileInput.click(), 'ui-icon-btn--sm ui-msg__attach');
     this.row = h('div', { class: `ui-msg__row${term ? ' ui-term__prompt ui-term__prompt--mic' : ''}` });
     if (term) this.row.append(h('span', { class: 'ui-term__caret', text: '>', attrs: { 'aria-hidden': 'true' } }));
-    this.row.append(this.box, this.dictate.el, this.sendBtn);
+    this.row.append(this.box, this.dictate.el, this.attachBtn, this.sendBtn, this.fileInput);
     // Clique na "linha do prompt" (fora do botão) põe o cursor na caixa, como num terminal.
     this.row.addEventListener('mousedown', (e) => {
       if (e.target === this.row && !this.box.disabled) {
@@ -115,7 +130,32 @@ export class MessageComposer {
     this.hint = h('p', { class: 'ui-msg__hint', hidden: true });
     this.status = h('p', { class: 'ui-msg__status', role: 'status', hidden: true, attrs: { 'aria-live': 'polite' } });
     this.tip = term ? null : h('p', { class: 'ui-msg__tip', text: composerTip() });
-    this.el = h('div', { class: `ui-msg ui-msg--${variant}` }, this.hint, this.row, this.dictStatus, this.status, this.tip);
+    this.tray = new AttachmentTray({ list: fileList, onNotice: (text) => this.sayNotice(text) });
+    this.fileInput.addEventListener('change', () => {
+      this.tray.add([...(this.fileInput.files ?? [])]);
+      this.fileInput.value = '';
+    });
+    this.slash = new SlashMenu({
+      textarea: this.box,
+      list: this.commandList,
+      enabled: () => this.provider === 'opencode',
+      folder: () => this.folder,
+      load: async (folder) => {
+        const r = await getJson<{ commands: SpawnCommand[] }>(`/api/opencode/commands?folder=${encodeURIComponent(folder)}`);
+        return Array.isArray(r.commands) ? r.commands : [];
+      },
+    });
+    // Colar uma imagem copiada no campo vira anexo; o texto colado segue normal.
+    this.box.addEventListener('paste', (e) => {
+      const files = pastedImages(e.clipboardData);
+      if (!files.length) return;
+      e.preventDefault();
+      this.tray.add(files);
+    });
+    this.box.addEventListener('input', () => this.slash.refresh());
+    this.box.addEventListener('click', () => this.slash.refresh());
+    this.box.addEventListener('blur', () => setTimeout(() => this.slash.hide(), 120));
+    this.el = h('div', { class: `ui-msg ui-msg--${variant}` }, this.hint, this.row, this.commandList, fileList, this.dictStatus, this.status, this.tip);
   }
 
   /**
@@ -132,19 +172,24 @@ export class MessageComposer {
     this.mode = mode;
     const ready = mode.kind === 'ready';
     const term = this.variant === 'terminal';
-    this.provider = agent?.provider === 'codex' ? 'codex' : 'claude';
+    this.provider = agent?.provider === 'codex' ? 'codex' : agent?.provider === 'opencode' ? 'opencode' : agent?.provider === 'antigravity' ? 'antigravity' : 'claude';
+    this.folder = store.snapshot?.rooms.find((r) => r.id === agent?.roomId)?.path ?? '';
 
     // Troca de agente (ou a caixa passou a valer/deixou de valer): o conteúdo vem do rascunho guardado.
     const shown = `${key}|${ready}`;
     if (shown !== this.shown) {
-      // Gravando para outro agente: para sem transcrever (a fala era para aquele).
+      // Gravando para outro agente: para sem transcrever (a fala era para aquele); anexos não seguem junto.
       this.dictate.cancel();
+      this.tray.clear();
       this.shown = shown;
       this.agentId = key;
       this.box.value = ready ? (this.drafts.get(key) ?? '') : '';
       this.box.style.height = '';
       if (ready) requestAnimationFrame(() => this.resize());
     }
+    // Comandos de barra: só o infiniacode entende (o Claude Code recebe o texto como digitado).
+    if (this.provider === 'opencode') void this.slash.load();
+    else this.slash.hide();
     this.box.disabled = !ready;
     const name = agent?.name ?? tr('o agente');
     const placeholder = ready ? (term ? tr('Mensagem para {0} (Enter manda, Shift+Enter quebra a linha)', [name]) : tr('Mensagem para {0}…', [name])) : mode.text;
@@ -153,6 +198,7 @@ export class MessageComposer {
     setTitle(this.box, ready ? '' : mode.text);
     this.row.classList.toggle('is-disabled', !ready);
     setHidden(this.sendBtn, !ready);
+    setHidden(this.attachBtn, !ready);
     // Consulta em cache (30 s): o Mac pode instalar o Whisper ou parar o auxiliar com a página aberta.
     void dictationAvailable().then((ok) => {
       if (ok === this.canDictate) return;
@@ -186,6 +232,8 @@ export class MessageComposer {
     // Os atalhos globais (F, T, P, /, setas...) não valem dentro da caixa. Com Ctrl/⌘ a tecla segue adiante
     // (Ctrl/⌘+F busca na conversa do terminal; os atalhos globais ignoram essas combinações).
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+    // Lista de comandos aberta: setas/Enter/Tab/Esc são dela (o Enter não envia a mensagem).
+    if (this.slash.key(e)) return;
     if (e.key === 'Escape') {
       // Esc só sai da caixa (o próximo fecha o terminal ou a gaveta).
       e.preventDefault();
@@ -218,6 +266,13 @@ export class MessageComposer {
     }
   }
 
+  /** Aviso de anexo (limite, envio) na mesma linha de situação. */
+  private sayNotice(text: string, error = false): void {
+    setText(this.status, text);
+    setHidden(this.status, !text);
+    this.status.classList.toggle('is-error', error);
+  }
+
   private sayDictation(text: string, error = false): void {
     if (this.dictTimer) clearTimeout(this.dictTimer);
     setText(this.dictStatus, text);
@@ -228,7 +283,9 @@ export class MessageComposer {
   }
 
   private syncButton(): void {
-    this.sendBtn.disabled = this.mode.kind !== 'ready' || !canSend(this.box.value) || this.states.get(this.agentId)?.phase === 'sending';
+    // Com um anexo, a mensagem pode ir sem texto (o servidor põe os caminhos no fim).
+    const canSendNow = canSend(this.box.value) || this.tray.length > 0;
+    this.sendBtn.disabled = this.mode.kind !== 'ready' || !canSendNow || this.states.get(this.agentId)?.phase === 'sending';
   }
 
   /** Cresce com o texto até o limite do CSS (~6 linhas; depois rola). Escondida, mede quando aparecer. */
@@ -248,12 +305,25 @@ export class MessageComposer {
   private async send(): Promise<void> {
     const agentId = this.agentId;
     const raw = this.box.value;
-    if (this.mode.kind !== 'ready' || !canSend(raw) || this.states.get(agentId)?.phase === 'sending') return;
+    const files = this.tray.files;
+    if (this.mode.kind !== 'ready' || (!canSend(raw) && !files.length) || this.states.get(agentId)?.phase === 'sending') return;
     this.providers.set(agentId, this.provider);
     this.setState(agentId, { phase: 'sending', at: Date.now() });
+    // Anexos: sobem antes da mensagem (o servidor grava em ~/.habblaud/attachments e a mensagem leva os caminhos).
+    let ids: string[] | undefined;
+    try {
+      if (files.length) {
+        ids = await uploadAttachments(files, postJson, '/api/spawn/attachments', (done, total) =>
+          this.sayNotice(total > 1 ? tr('Enviando anexos ({0} de {1})…', [Math.min(done + 1, total), total]) : tr('Enviando o anexo…')),
+        );
+      }
+    } catch (err) {
+      this.setState(agentId, { phase: 'rejected', error: (err as Error).message, at: Date.now() });
+      return;
+    }
     let r: { message: OutboxMessage } | { error: string };
     try {
-      r = await this.ctx.store.sendMessage(agentId, messageText(raw));
+      r = await this.ctx.store.sendMessage(agentId, messageText(raw), ids);
     } catch {
       r = { error: OFFLINE_ERROR };
     }
@@ -262,6 +332,7 @@ export class MessageComposer {
       this.setState(agentId, { phase: 'rejected', error: r.error, at: Date.now() });
       return;
     }
+    if (this.agentId === agentId) this.tray.clear();
     // Na fila: a caixa esvazia (a não ser que você tenha continuado a escrever enquanto o envio ia).
     if ((this.drafts.get(agentId) ?? '') === raw) {
       this.drafts.delete(agentId);

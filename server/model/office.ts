@@ -22,7 +22,7 @@ import type {
   TaskItem,
   UpdateStatus,
 } from '../../shared/types';
-import { SHELL_WAIT_TOOL, SPECIAL, type ShellOutcome } from '../../shared/activity';
+import { SHELL_WAIT_TOOL, SPECIAL, truncate, type ShellOutcome } from '../../shared/activity';
 import { nameKey, type AppearanceParts } from '../../shared/appearance';
 import { describeGitHubEvent, githubEventKey, RoomEffects, type GitHubEvent } from '../../shared/github';
 import { hash32 } from '../../shared/hash';
@@ -40,6 +40,8 @@ export const NOTICE_DEDUPE_MS = 10_000;
 export const SHELL_NOTICE_DEDUPE_MS = 600_000;
 /** Evento do GitHub mais velho que isto (linha antiga relida) não anima a sala nem gera aviso. */
 export const GITHUB_LIVE_MS = 120_000;
+/** Erro mais velho que isto (transcript antigo relido) não acende o alarme da sala. */
+export const ERROR_LIVE_MS = 120_000;
 const RECENT_LIMIT = 30;
 /**
  * Atividades de cada agente que vão no snapshot (SSE). O snapshot inteiro sai a cada mudança, e o
@@ -156,7 +158,7 @@ export interface CommitResult {
   notices: Notice[];
 }
 
-type NoticeKind = 'arrive' | 'room' | 'wait' | 'deliver' | 'done' | 'leave' | 'shell' | 'shellDone' | 'github' | 'character';
+type NoticeKind = 'arrive' | 'room' | 'wait' | 'deliver' | 'done' | 'leave' | 'shell' | 'shellDone' | 'github' | 'character' | 'error';
 
 /** Pergunta ainda sem resposta (o balão dela já diz que o agente espera você). */
 function isOpenQuestion(a: Activity | undefined): boolean {
@@ -209,8 +211,10 @@ export class Office {
   /** Fontes bootando agora (beginBoot/endBoot contados): o boot só termina quando todas terminaram. */
   private bootDepth = 0;
   private bootFeed: FeedItem[] = [];
-  /** Festa/alarme das salas (eventos do GitHub). */
+  /** Festa/alarme das salas (eventos do GitHub) e alarme de erro dos agentes. */
   private effects = new RoomEffects();
+  /** Ids de atividades de erro já alarmadas (o mesmo erro relido não repete o alarme). */
+  private errorAlarms = new Set<string>();
   private seq = 0;
   private readonly now: () => number;
 
@@ -706,6 +710,8 @@ export class Office {
     if (activity.at > info.lastEventAt) info.lastEventAt = activity.at;
     // Uma instrução nova começa um turno (base do "Concluiu em X").
     if (activity.kind === 'prompt') rec.turnStart = activity.at;
+    // Erro ao vivo acende o alarme da sala; o próximo sucesso do mesmo agente o apaga.
+    if (!opts.filler) this.trackError(info, activity);
     // `filler` (só preenche o balão do personagem) nunca vai para o feed.
     if (!opts.filler) {
       const item: FeedItem = {
@@ -721,6 +727,33 @@ export class Office {
       else if (opts.feed !== false) this.pushFeed([item]);
     }
     this.markDirty();
+  }
+
+  /**
+   * Erro de agente acende um alarme na sala (mesmo visual do CI vermelho, com texto próprio) e um
+   * aviso `alert`; o próximo sucesso desse agente, ou ERROR_ALARM_MS, apaga o alarme. Erros antigos
+   * relidos no transcript não alarmam.
+   */
+  private trackError(info: AgentInfo, activity: Activity): void {
+    if (this.booting) return;
+    const now = this.now();
+    // Só a atividade de erro propriamente dita (não o "ShellDone" nem o CI, que já têm aviso/efeito).
+    if (activity.kind === 'error') {
+      if (now - activity.at > ERROR_LIVE_MS) return;
+      if (this.errorAlarms.has(activity.id)) return;
+      this.errorAlarms.add(activity.id);
+      if (this.errorAlarms.size > 1_000) this.errorAlarms.clear();
+      const text = truncate(activity.text || tr('Algo deu errado'), 30);
+      if (!this.effects.alarmError(info.roomId, text, now, info.id)) return;
+      this.notice('error', info.id, 'alert', tr('⚠️ {0} teve um erro em {1}: {2}', [info.name, this.roomName(info.roomId), activity.text]), info.roomId, {
+        dedupeKey: `${info.id}|error|${activity.id}`,
+      });
+      this.markDirty();
+      return;
+    }
+    // Esperar uma permissão não é "sucesso": não apaga o alarme nem reacende nada.
+    if (activity.kind === 'wait' || activity.kind === 'ask') return;
+    if (this.effects.clearError(info.roomId, info.id)) this.markDirty();
   }
 
   /**

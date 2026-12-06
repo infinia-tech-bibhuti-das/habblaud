@@ -254,8 +254,9 @@ export class OfficeStore {
    * Manda uma mensagem a um agente (POST /api/messages): a mensagem criada (status `queued`) ou o erro do servidor
    * (agente que não recebe mensagens, fila cheia, acesso que não é local...). Sem conexão com o servidor: lança.
    */
-  async sendMessage(agentId: string, text: string): Promise<{ message: OutboxMessage } | { error: string }> {
-    const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId, text }) });
+  async sendMessage(agentId: string, text: string, attachments?: readonly string[]): Promise<{ message: OutboxMessage } | { error: string }> {
+    const payload = { agentId, text, ...(attachments?.length ? { attachments } : {}) };
+    const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     let body: unknown;
     try {
       body = await res.json();

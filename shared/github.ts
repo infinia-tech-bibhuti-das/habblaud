@@ -29,6 +29,8 @@ export const GITHUB_TOOL = 'GitHub';
 export const PARTY_MS = 12_000;
 /** O alarme de CI vermelho acaba com um CI verde na sala ou depois disto. */
 export const ALARM_MS = 600_000;
+/** Um erro de agente (ferramenta/sessão) mantém a sala em alarme até o próximo sucesso ou este tempo. */
+export const ERROR_ALARM_MS = 180_000;
 
 const MAX_TEXT = 46;
 const MAX_BANNER = 30;
@@ -140,6 +142,8 @@ export function describeGitHubEvent(ev: GitHubEvent, agentName: string, roomName
 interface RoomSlots {
   party?: RoomEffect;
   alarm?: RoomEffect;
+  /** Erro de agente (não é GitHub): usa o mesmo visual de alarme, com texto próprio. */
+  error?: RoomEffect;
 }
 
 /**
@@ -147,6 +151,7 @@ interface RoomSlots {
  * alarme) por PARTY_MS; alarme (CI vermelho) até um CI verde na sala ou ALARM_MS. Uma festa passa na
  * frente do alarme enquanto dura (o alarme continua valendo por baixo); um CI vermelho novo encerra
  * a festa. Uma sala que sai e volta antes de o alarme vencer volta com ele (o CI continua vermelho).
+ * Erros de agente (fora do GitHub) entram no slot `error` e usam o mesmo desenho de alarme.
  */
 export class RoomEffects {
   private rooms = new Map<string, RoomSlots>();
@@ -183,12 +188,36 @@ export class RoomEffects {
     return true;
   }
 
+  /**
+   * Alarme de erro de um agente. Fica visível até o próximo sucesso desse agente
+   * (`clearError`) ou ERROR_ALARM_MS. Devolve true quando o efeito visível mudou.
+   */
+  alarmError(roomId: string, text: string, now: number, agentId?: string): boolean {
+    const slots = this.rooms.get(roomId) ?? {};
+    const fx: RoomEffect = { kind: 'alarm', text, at: now, until: now + ERROR_ALARM_MS };
+    if (agentId) fx.agentId = agentId;
+    slots.error = fx;
+    this.rooms.set(roomId, slots);
+    return true;
+  }
+
+  /** Apaga o alarme de erro do agente (ou o da sala, sem agente). True se algo mudou. */
+  clearError(roomId: string, agentId?: string): boolean {
+    const slots = this.rooms.get(roomId);
+    if (!slots?.error) return false;
+    if (agentId && slots.error.agentId !== agentId) return false;
+    delete slots.error;
+    if (!slots.party && !slots.alarm && !slots.error) this.rooms.delete(roomId);
+    return true;
+  }
+
   /** Efeito visível da sala agora (a festa na frente do alarme), ou undefined. */
   get(roomId: string, now: number): RoomEffect | undefined {
     const slots = this.rooms.get(roomId);
     if (!slots) return undefined;
     if (slots.party && slots.party.until > now) return slots.party;
     if (slots.alarm && slots.alarm.until > now) return slots.alarm;
+    if (slots.error && slots.error.until > now) return slots.error;
     return undefined;
   }
 
@@ -204,7 +233,11 @@ export class RoomEffects {
         delete slots.alarm;
         changed = true;
       }
-      if (!slots.party && !slots.alarm) this.rooms.delete(id);
+      if (slots.error && slots.error.until <= now) {
+        delete slots.error;
+        changed = true;
+      }
+      if (!slots.party && !slots.alarm && !slots.error) this.rooms.delete(id);
     }
     return changed;
   }
